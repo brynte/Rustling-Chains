@@ -143,7 +143,6 @@ mod tests {
     }
 
     use service::dto::{CompetitionLevel, Division};
-    use service::refresh_user_scores_in_all;
 
     #[async_test]
     async fn make_score_test() {
@@ -236,8 +235,6 @@ mod tests {
         // Shouldn't be able to switch pick due to above competition just ended (ended goes by when it was checked)
         //assert_eq!(add_pick(&client, 7438, Division::FPO, 3).await.status().code, 403);
 
-        let _ = refresh_user_scores_in_all(&db).await;
-
         let _ = service::mutation::update_active_competitions(&db).await;
 
         assert_eq!(amount_of_results(&db).await, 2);
@@ -245,8 +242,6 @@ mod tests {
         /*let mut pick = pick.into_active_model();
         pick.player = Set(122356);
         pick.save(&db).await.unwrap();
-        let _ = refresh_user_scores_in_all(&db).await;
-
         let _ = service::mutation::update_active_competitions(&db).await;
         assert_eq!(amount_of_results(&db).await, 2);
         //assert!(any_user_scores(&db).await);

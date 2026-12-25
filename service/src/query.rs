@@ -10,11 +10,9 @@ use log::{error, warn};
 
 use rocket_okapi::okapi::schemars::JsonSchema;
 use sea_orm::entity::prelude::*;
-use sea_orm::ActiveValue::Set;
-use sea_orm::IntoActiveModel;
 
 use crate::dto;
-use crate::dto::{CompetitionInfo, FantasyPicks};
+use crate::dto::FantasyPicks;
 use crate::error::GenericError;
 
 pub enum Auth {
@@ -487,8 +485,11 @@ pub async fn active_rounds(db: &impl ConnectionTrait) -> Result<Vec<round::Model
         .await
 }
 
-pub async fn active_competitions(db: &impl ConnectionTrait) -> Result<Vec<CompetitionInfo>, GenericError> {
-    let competition_models = Competition::find()
+/// Those that are on, or should have started by now.
+pub async fn competitions_to_update(
+    db: &impl ConnectionTrait,
+) -> Result<Vec<competition::Model>, GenericError> {
+    Competition::find()
         .filter(
             competition::Column::Status
                 .eq(CompetitionStatus::Running)
@@ -500,36 +501,7 @@ pub async fn active_competitions(db: &impl ConnectionTrait) -> Result<Vec<Compet
         .filter(competition::Column::Id.gt(0))
         .all(db)
         .await
-        .map_err(|_| GenericError::UnknownError("Unknown error while trying to find active competitions"))?;
-
-    let mut competitions = Vec::new();
-
-    for comp_model in competition_models {
-        match CompetitionInfo::from_web(comp_model.id as u32).await {
-            Ok(comp) => {
-                if comp_model.status != comp.status().into() {
-                    let mut model = comp_model.into_active_model();
-                    let status: CompetitionStatus = comp.status().into();
-                    if status == CompetitionStatus::Finished {
-                        model.ended_at = Set(Some(chrono::Utc::now().fixed_offset()));
-                    }
-                    model.status = Set(comp.status().into());
-
-                    if let Err(e) = model.save(db).await {
-                        error!("Encountered db err: {:?}", e.sql_err());
-                    }
-                }
-                competitions.push(comp);
-            }
-            Err(e) => {
-                warn!("Unable to fetch competition from PDGA: {:?}", e);
-                Err(GenericError::PdgaGaveUp(
-                    "Internal error while fetching competition from PDGA",
-                ))?
-            }
-        }
-    }
-    Ok(competitions)
+        .map_err(|_| GenericError::UnknownError("Unknown error while trying to find active competitions"))
 }
 
 pub async fn get_player_division_in_tournament(
@@ -601,23 +573,6 @@ pub async fn get_competitions_in_fantasy_tournament(
             .await
             .map(|comp| comp.map(|if_comp| out_things.push(if_comp)))
             .expect("good query");
-    }
-    Ok(out_things)
-}
-
-pub async fn get_active_competitions(
-    db: &impl ConnectionTrait,
-) -> Result<Vec<competition::Model>, GenericError> {
-    let competitions = Competition::find()
-        .filter(competition::Column::Status.eq(CompetitionStatus::Running))
-        // Not the placeholders
-        .filter(competition::Column::Id.gt(0))
-        .all(db)
-        .await
-        .expect("good query");
-    let mut out_things = Vec::new();
-    for competition in competitions {
-        out_things.push(competition);
     }
     Ok(out_things)
 }

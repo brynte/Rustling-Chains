@@ -26,9 +26,6 @@ async fn main() -> Result<(), rocket::Error> {
         let db = api::get_db().await;
         loop {
             round_update_interval.tick().await;
-            if let Err(e) = service::mutation::refresh_user_scores_in_all(&db).await {
-                error!("Unable to refresh global user scores {:#?}", e);
-            }
             check_active_rounds(&db).await;
         }
     });
@@ -47,6 +44,8 @@ async fn main() -> Result<(), rocket::Error> {
                 )
                 // Not the placeholders
                 .filter(entity::competition::Column::Id.gt(0))
+                // From the day they start they are updated above
+                .filter(entity::competition::Column::StartDate.gt(chrono::Utc::now().date_naive()))
                 .all(&db)
                 .await
             {

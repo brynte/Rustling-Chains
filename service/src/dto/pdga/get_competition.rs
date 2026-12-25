@@ -5,6 +5,8 @@ use rocket::form::validate::Contains;
 use rocket::{error, warn};
 use serde::{Deserialize, Deserializer};
 use std::collections::HashMap;
+use std::sync::{LazyLock, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use crate::dto::{Division, RoundInformation};
 use crate::error::GenericError;
@@ -207,8 +209,51 @@ pub struct CompetitionInfo {
     pub(crate) amount_of_rounds: usize,
 }
 
+/// How long a round that is over is used before it is fetched again, for the
+/// corrections that PDGA makes afterwards.
+const KEEP_ROUND: Duration = Duration::from_secs(60 * 60);
+
+/// Rounds that are over, by competition and round number, and when they were fetched.
+#[derive(Default)]
+struct FinishedRounds(HashMap<(u32, usize), (Instant, RoundInformation)>);
+
+impl FinishedRounds {
+    fn get(&self, key: (u32, usize), now: Instant) -> Option<RoundInformation> {
+        self.0
+            .get(&key)
+            .filter(|(fetched, _)| now.duration_since(*fetched) < KEEP_ROUND)
+            .map(|(_, round)| round.clone())
+    }
+
+    fn put(&mut self, key: (u32, usize), now: Instant, round: &RoundInformation, divs: &[Division]) {
+        self.0
+            .retain(|_, (fetched, _)| now.duration_since(*fetched) < KEEP_ROUND);
+        if round.is_over(divs) {
+            self.0.insert(key, (now, round.clone()));
+        } else {
+            self.0.remove(&key);
+        }
+    }
+}
+
+static FINISHED_ROUNDS: LazyLock<Mutex<FinishedRounds>> = LazyLock::new(Default::default);
+
+fn finished_rounds() -> MutexGuard<'static, FinishedRounds> {
+    FINISHED_ROUNDS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 impl CompetitionInfo {
+    /// Everything as it is at PDGA now.
     pub async fn from_web(competition_id: u32) -> Result<Self, GenericError> {
+        Self::fetch(competition_id, false).await
+    }
+
+    /// Like `from_web`, but rounds that are over are only fetched once an hour.
+    pub async fn from_web_keeping_rounds(competition_id: u32) -> Result<Self, GenericError> {
+        Self::fetch(competition_id, true).await
+    }
+
+    async fn fetch(competition_id: u32, keep_rounds: bool) -> Result<Self, GenericError> {
         let mut info = Self::get_pdga_competition_info(competition_id).await?;
         info.round_labels
             .sort_by(|a, b| a.round_number.cmp(&b.round_number));
@@ -230,9 +275,14 @@ impl CompetitionInfo {
         let mut rounds = Vec::new();
         let round_labels = info.round_labels.iter().map(RoundLabelInfo::from).collect_vec();
         for round_label in &round_labels {
-            if let Ok(round) =
+            let key = (competition_id, round_label.round_number);
+            let kept = finished_rounds().get(key, Instant::now());
+            if let Some(round) = kept.filter(|_| keep_rounds) {
+                rounds.push(round);
+            } else if let Ok(round) =
                 RoundInformation::new(competition_id as usize, divs.clone(), round_label, &round_labels).await
             {
+                finished_rounds().put(key, Instant::now(), &round, &divs);
                 rounds.push(round);
             } else {
                 rounds.push(RoundInformation::phantom(
@@ -326,6 +376,38 @@ async fn parse_tz_from_location(location: String, country: String) -> Option<chr
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dto::pdga::player_scoring::PlayerStatus;
+
+    #[tokio::test]
+    async fn finished_rounds_are_kept_for_an_hour() {
+        let divs = [Division::MPO, Division::FPO];
+        let info = CompetitionInfo::from_web(78195).await.unwrap();
+        let round = &info.rounds[0];
+        let (key, now) = ((1, 1), Instant::now());
+        let mut kept = FinishedRounds::default();
+        kept.put(key, now, round, &divs);
+        assert_eq!(kept.get(key, now + KEEP_ROUND / 2).as_ref(), Some(round));
+        assert_eq!(kept.get(key, now + KEEP_ROUND), None);
+        assert_eq!(kept.get((1, 2), now), None);
+
+        // One player still on the course, or not out yet
+        for status in [PlayerStatus::Started, PlayerStatus::Pending] {
+            let mut playing = round.clone();
+            playing.players[0].started = status;
+            kept.put(key, now, &playing, &divs);
+            assert_eq!(kept.get(key, now), None);
+        }
+        // A division that is missing
+        let mut half = round.clone();
+        half.players.retain(|p| p.division == Division::MPO);
+        kept.put(key, now, &half, &divs);
+        assert_eq!(kept.get(key, now), None);
+        // Somebody who gave up does not matter
+        let mut gave_up = round.clone();
+        gave_up.players[0].started = PlayerStatus::DidNotFinish;
+        kept.put(key, now, &gave_up, &divs);
+        assert!(kept.get(key, now).is_some());
+    }
 
     #[tokio::test]
     async fn test_parse_date() {

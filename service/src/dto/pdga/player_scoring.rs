@@ -282,7 +282,7 @@ fn fix_length(length: Option<u32>, unit: Option<Unit>) -> Option<u32> {
     }
 }
 
-#[derive(Debug, PartialEq)]
+#[derive(Debug, PartialEq, Clone)]
 pub struct RoundInformation {
     pub holes: Vec<Hole>,
     pub players: Vec<PlayerScore>,
@@ -472,6 +472,20 @@ impl RoundInformation {
             .all(db)
             .await
             .map(|x| x.len() == self.players.len())
+    }
+
+    /// Whether everybody is done, in all of the divisions. `status` already calls
+    /// a round finished when half of the players are.
+    pub(super) fn is_over(&self, divs: &[Division]) -> bool {
+        let done = |div: &Division| {
+            let mut players = self.players.iter().filter(|p| p.division == *div).peekable();
+            players.peek().is_some()
+                && players.all(|p| !matches!(p.started, PlayerStatus::Pending | PlayerStatus::Started))
+        };
+        !self.phantom
+            && !divs.is_empty()
+            && divs.iter().all(done)
+            && self.players.iter().any(|p| p.started == PlayerStatus::Finished)
     }
 
     pub(crate) fn status(&self) -> RoundStatus {

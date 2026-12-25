@@ -2,19 +2,18 @@ use bcrypt::{hash, DEFAULT_COST};
 use entity::prelude::*;
 use entity::sea_orm_active_enums::{CompetitionStatus, FantasyTournamentInvitationStatus};
 use entity::*;
-use fantasy_tournament::Entity as FantasyTournament;
-use itertools::Itertools;
-use log::{error, warn};
+use log::error;
 use rand::distributions::Alphanumeric;
 use rand::Rng;
 use rocket::http::{Cookie, CookieJar};
 use sea_orm::ActiveValue::*;
 use sea_orm::{
     sea_query, ActiveModelTrait, ConnectionTrait, DatabaseConnection, EntityTrait, IntoActiveModel,
-    ModelTrait, TransactionTrait,
+    ModelTrait,
 };
 use sea_orm::{ColumnTrait, QueryFilter};
 
+use crate::admin::{begin, commit, db_error};
 use crate::dto::traits::InsertCompetition;
 use crate::error::{GenericError, InviteError};
 use crate::{dto, query};
@@ -111,80 +110,64 @@ pub async fn answer_invite(
     }
 }
 
+/// Fetches each competition that is on, once, and saves its status, its results
+/// and the scores they give in every tournament that has it.
 pub async fn update_active_competitions(db: &DatabaseConnection) -> Result<(), GenericError> {
-    let competitions = query::active_competitions(db).await?;
-
-    for competition in competitions {
-        if let Ok(txn) = db.begin().await.map_err(|e| {
-            warn!("Unable to start transaction: {:#?}", e);
-        }) {
-            let _ = competition.save_round_scores(&txn).await;
-            let _ = competition.save_competition_in_db(&txn, None).await;
-            let _ = txn.commit().await.map_err(|e| {
-                warn!("Unable to commit transaction: {:#?}", e);
-            });
+    for competition in query::competitions_to_update(db).await? {
+        let id = competition.id;
+        // A problem with one competition must not stop the others
+        if let Err(e) = update_competition(db, competition).await {
+            error!("Unable to update competition {id}: {e:#?}");
         }
     }
-
     Ok(())
 }
 
-// TODO: Refactor out the saving to DB
-pub async fn refresh_user_scores_in_fantasy(
-    db: &impl ConnectionTrait,
-    fantasy_tournament_id: u32,
-) -> Result<(), GenericError> {
-    let competition_ids = crate::get_competitions_in_fantasy_tournament(db, fantasy_tournament_id as i32)
-        .await?
-        .into_iter()
-        .filter(|comp| comp.status == CompetitionStatus::Running && !crate::placeholder::is_placeholder(comp.id))
-        .map(|c| c.id as u32)
-        .collect_vec();
+async fn update_competition(db: &DatabaseConnection, model: competition::Model) -> Result<(), GenericError> {
+    let id = model.id;
+    let mut info = dto::CompetitionInfo::from_web_keeping_rounds(id as u32).await?;
+    let mut status: CompetitionStatus = info.status().into();
+    if status == CompetitionStatus::Finished {
+        // The final results must not be from up to an hour ago
+        info = dto::CompetitionInfo::from_web(id as u32).await?;
+        status = info.status().into();
+    }
+    // Also the last time, when it has just finished
+    let scored = model.status == CompetitionStatus::Running || status == CompetitionStatus::Running;
 
-    for id in competition_ids {
-        match dto::CompetitionInfo::from_web(id).await {
-            Err(GenericError::PdgaGaveUp(_)) => {
-                tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
-                //let comp = dto::CompetitionInfo::from_web(id).await?;
-                //comp.save_user_scores(db, fantasy_tournament_id).await?;
+    let txn = begin(db).await?;
+    info.save_round_scores(&txn).await?;
+    commit(txn).await?;
+
+    if scored {
+        let tournaments = CompetitionInFantasyTournament::find()
+            .filter(competition_in_fantasy_tournament::Column::CompetitionId.eq(id))
+            .all(db)
+            .await
+            .map_err(db_error)?;
+        for tournament in tournaments.into_iter().map(|t| t.fantasy_tournament_id) {
+            let saved = async {
+                let txn = begin(db).await?;
+                info.save_user_scores(&txn, tournament as u32).await?;
+                commit(txn).await
+            };
+            if let Err(e) = saved.await {
+                error!("Unable to save scores of competition {id} in tournament {tournament}: {e:#?}");
             }
-            Ok(comp) => comp.save_user_scores(db, fantasy_tournament_id).await?,
-            Err(e) => Err(e)?,
         }
     }
-    Ok(())
-}
 
-pub async fn refresh_player_scores_in_active_competitions(
-    db: &impl ConnectionTrait,
-) -> Result<(), GenericError> {
-    let active_comps = crate::get_active_competitions(db).await?;
-    for comp in active_comps {
-        let comp_info = dto::CompetitionInfo::from_web(comp.id as u32).await?;
-        comp_info.save_round_scores(db).await?;
+    // Last, so that a finished competition is tried again if something failed above
+    if model.status != status {
+        let mut model = model.into_active_model();
+        if status == CompetitionStatus::Finished {
+            model.ended_at = Set(Some(chrono::Utc::now().fixed_offset()));
+        }
+        model.status = Set(status);
+        model.update(db).await.map_err(db_error)?;
     }
     Ok(())
 }
-
-pub async fn refresh_user_scores_in_all(db: &DatabaseConnection) -> Result<(), GenericError> {
-    let fantasy_tournaments = FantasyTournament::find()
-        .all(db)
-        .await
-        .map_err(|_| GenericError::UnknownError("database error on fantasy tournament"))?;
-    for tournament in fantasy_tournaments {
-        let transaction = db.begin().await.unwrap();
-        refresh_user_scores_in_fantasy(&transaction, tournament.id as u32).await?;
-        transaction.commit().await.unwrap();
-    }
-    Ok(())
-}
-
-/*pub async fn set_activity_status_on_competitions(db: &impl ConnectionTrait) -> Result<(), GenericError> {
-    let active_comps = crate::get_active_competitions(db).await?;
-    for comp in active_comps {
-        CompetitionInfo::from_web(comp.id).await.map(|c|)
-    }
-}*/
 
 pub async fn update_or_insert_many_player_round_scores(
     db: &impl ConnectionTrait,
