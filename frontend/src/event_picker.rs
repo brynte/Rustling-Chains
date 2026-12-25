@@ -411,21 +411,18 @@ fn list(
         .collect();
 
     let months = counted(events.iter().filter_map(|e| e.month()));
-    // Stays when the other filters change, even if nothing is left then.
-    if months.len() > 1 || month.is_some() {
-        ui.label("Starts in");
-        dropdown(
-            ui,
-            "month",
-            month.map_or_else(|| "Any month".to_owned(), month_name),
-            |ui| {
-                ui.selectable_value(month, None, format!("Any month ({})", events.len()));
-                for (m, count) in months {
-                    ui.selectable_value(month, Some(m), format!("{} ({count})", month_name(m)));
-                }
-            },
-        );
-    }
+    ui.label("Starts in");
+    dropdown(
+        ui,
+        "month",
+        month.map_or_else(|| "Any month".to_owned(), month_name),
+        |ui| {
+            ui.selectable_value(month, None, format!("Any month ({})", events.len()));
+            for (m, count) in months {
+                ui.selectable_value(month, Some(m), format!("{} ({count})", month_name(m)));
+            }
+        },
+    );
     let events: Vec<_> = events
         .into_iter()
         .filter(|e| month.is_none() || e.month() == *month)

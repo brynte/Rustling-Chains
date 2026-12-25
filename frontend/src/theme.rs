@@ -32,7 +32,8 @@ pub fn apply(ctx: &egui::Context) {
     v.widgets.inactive.bg_fill = LINE;
     v.widgets.hovered.weak_bg_fill = Color32::from_rgb(84, 70, 52);
     v.widgets.hovered.bg_stroke.color = ACCENT;
-    v.widgets.active.weak_bg_fill = Color32::from_rgb(150, 88, 4);
+    // Also what has the keyboard focus, so it must not look like a chosen one.
+    v.widgets.active.weak_bg_fill = Color32::from_rgb(84, 70, 52);
     ctx.set_theme(egui::Theme::Dark);
     ctx.set_visuals_of(egui::Theme::Dark, v);
     ctx.all_styles_mut(|s| {
