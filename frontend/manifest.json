@@ -1,8 +1,10 @@
 {
   "name": "Rustling Chains",
   "short_name": "Rustling Chains",
+  "id": "/",
   "start_url": "/",
-  "display": "browser",
+  "scope": "/",
+  "display": "standalone",
   "background_color": "#1b2e26",
   "theme_color": "#1a1611",
   "icons": [
