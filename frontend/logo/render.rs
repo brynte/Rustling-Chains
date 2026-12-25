@@ -5,8 +5,11 @@
 //! Add "small" at the end for fewer and thicker chains, for the browser tab, or
 //! "square" for home screens, which round the corners themselves.
 //!
+//! "maskable" is for Android, which cuts out a circle or another shape: it has
+//! more room around the basket.
+//!
 //! The pictures in the folder above: logo.png is 256 pixels, favicon.png 64 (small)
-//! and icon-192.png 192 (square). They are rendered larger and scaled down.
+//! icon-192.png 192 (square), icon-round.png 512 and icon-maskable.png 512 (maskable). They are rendered larger and scaled down.
 
 use std::f32::consts::{PI, TAU};
 use std::ops::{Add, Mul, Neg, Sub};
@@ -447,7 +450,8 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let (size, samples): (usize, usize) = (args[2].parse().unwrap(), args[3].parse().unwrap());
     let small = args.get(4).is_some_and(|a| a == "small");
-    let square = args.get(4).is_some_and(|a| a == "square");
+    let maskable = args.get(4).is_some_and(|a| a == "maskable");
+    let square = maskable || args.get(4).is_some_and(|a| a == "square");
     let disc = Disc::new(small);
     let wires = basket(small, &disc);
     // The camera is a little above
@@ -457,7 +461,7 @@ fn main() {
     let (far, reach) = (38.0, 6.2);
     let scene = Scene::new(wires);
     let eye = middle + back * far;
-    let half = reach + 0.03;
+    let half = if maskable { 7.35 } else { reach + 0.03 };
     let threads = std::thread::available_parallelism().map_or(4, |n| n.get()).saturating_sub(2).max(1);
     let next = std::sync::atomic::AtomicUsize::new(0);
     let rows = std::sync::Mutex::new(vec![vec![0u8; size * 4]; size]);
