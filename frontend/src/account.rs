@@ -1,6 +1,7 @@
 //! The user's own account: e-mail address, password and logging out.
 
-use crate::api::Submit;
+use crate::api::{Load, Submit};
+use crate::types::MailSettings;
 use crate::widgets::{self, Ask, Cx};
 use egui::Ui;
 use serde_json::json;
@@ -67,6 +68,10 @@ pub struct AccountPage {
     new: String,
     repeat: String,
     submit: Submit,
+    mails: Option<Load<MailSettings>>,
+    /// As the boxes are ticked.
+    ticked: Option<MailSettings>,
+    save_mails: Submit,
 }
 
 impl AccountPage {
@@ -76,6 +81,8 @@ impl AccountPage {
         if ui.button("Log out").clicked() {
             *cx.ask = Some(Ask::LogOut);
         }
+
+        self.mail_settings(ui, cx);
 
         widgets::section(ui, "Change password");
         if self.submit.poll(cx.api) {
@@ -111,5 +118,40 @@ impl AccountPage {
 
         widgets::section(ui, "Change e-mail address");
         self.email.fields(ui, cx, true);
+    }
+
+    /// Saved as soon as a box is ticked.
+    fn mail_settings(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        const PATH: &str = "/me/mail-settings";
+        let load = self.mails.get_or_insert_with(|| Load::new(cx.api.get(PATH)));
+        if load.poll(cx.api) {
+            self.ticked = load.ok().copied();
+        }
+        if self.save_mails.poll(cx.api) {
+            cx.toasts.add(ui.ctx(), "Saved");
+        }
+        widgets::section(ui, "Notifications by e-mail");
+        widgets::loaded(ui, load, |_, _| {});
+        if let Some(ticked) = &mut self.ticked {
+            let before = *ticked;
+            ui.add_enabled_ui(!self.save_mails.busy(), |ui| {
+                ui.checkbox(&mut ticked.window, "When my trading window opens");
+                ui.checkbox(
+                    &mut ticked.roster,
+                    "When my roster is not full before a competition",
+                );
+                ui.checkbox(
+                    &mut ticked.draft,
+                    "When a draft starts, and when it is my turn in a slow one",
+                );
+            });
+            if *ticked != before {
+                self.save_mails.start(cx.api.post(PATH, Some(&*ticked)));
+            }
+        }
+        if let Some(e) = &self.save_mails.error {
+            widgets::error(ui, e);
+        }
+        widgets::muted(ui, "On the site you always get them.");
     }
 }

@@ -1,0 +1,642 @@
+//! Drafts: the participants of a tournament share out the players between them.
+//! The rules are in `draft_rules`; here they are stored and the time is kept.
+
+use crate::admin::{begin, commit, db_error};
+use crate::draft_rules::{Draft, DraftSettings, DraftStatus, OrderBy};
+use crate::dto::Division;
+use crate::error::GenericError;
+use crate::notify::{tell, News};
+use crate::pool;
+use crate::status::{full_name, members};
+use crate::{get_competitions_in_fantasy_tournament, get_user_participants_in_tournament};
+use chrono::{Duration, Utc};
+use entity::sea_orm_active_enums::CompetitionStatus;
+use entity::{
+    draft, draft_wish, fantasy_pick, fantasy_tournament, fantasy_tournament_division, player, user,
+};
+use log::error;
+use rand::seq::SliceRandom;
+use rocket_okapi::okapi::schemars::{self, JsonSchema};
+use sea_orm::sea_query::OnConflict;
+use sea_orm::ActiveValue::{NotSet, Set};
+use sea_orm::{
+    ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, PaginatorTrait, QueryFilter, QueryOrder,
+    QuerySelect,
+};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+type Result<T> = std::result::Result<T, GenericError>;
+
+/// With this long to think, people are not expected to sit and watch.
+const SLOW: i64 = 30 * 60;
+const MAX_WISHES: usize = 500;
+
+fn broken(e: serde_json::Error) -> GenericError {
+    error!("Unreadable draft: {e}");
+    GenericError::UnknownError("The draft could not be read")
+}
+
+async fn tournament(db: &impl ConnectionTrait, id: i32) -> Result<fantasy_tournament::Model> {
+    fantasy_tournament::Entity::find_by_id(id)
+        .one(db)
+        .await
+        .map_err(db_error)?
+        .ok_or(GenericError::NotFound("No such tournament"))
+}
+
+async fn divisions(db: &impl ConnectionTrait, id: i32) -> Result<Vec<Division>> {
+    Ok(fantasy_tournament_division::Entity::find()
+        .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(id))
+        .order_by_asc(fantasy_tournament_division::Column::Id)
+        .all(db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|d| d.division.into())
+        .collect())
+}
+
+/// What the rest of the app shows about a draft that is going on.
+#[derive(Serialize, JsonSchema, Debug)]
+pub struct DraftNow {
+    pub paused: bool,
+    pub my_turn: bool,
+}
+
+pub(crate) async fn now(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Option<DraftNow>> {
+    let row = draft::Entity::find_by_id(id).one(db).await.map_err(db_error)?;
+    row.filter(|r| r.in_progress)
+        .map(|r| {
+            let d: Draft = serde_json::from_str(&r.state).map_err(broken)?;
+            Ok(DraftNow {
+                paused: d.status == DraftStatus::Paused,
+                my_turn: d.status == DraftStatus::Running && d.on_clock() == Some(user),
+            })
+        })
+        .transpose()
+}
+
+/// Picks can only be made in the draft while it is going on.
+pub async fn require_none(db: &impl ConnectionTrait, id: i32) -> Result<()> {
+    let row = draft::Entity::find_by_id(id).one(db).await.map_err(db_error)?;
+    if row.is_some_and(|r| r.in_progress) {
+        return Err(GenericError::Conflict("Not while the draft is going on"));
+    }
+    Ok(())
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct StartDraft {
+    #[serde(flatten)]
+    settings: DraftSettings,
+    /// Needed when there are picks already
+    #[serde(default)]
+    remove_picks: bool,
+}
+
+pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<()> {
+    let StartDraft {
+        settings,
+        remove_picks,
+    } = new;
+    let txn = begin(db).await?;
+    require_none(&txn, id).await?;
+    let t = tournament(&txn, id).await?;
+    let divisions = divisions(&txn, id).await?;
+    settings.check(t.max_picks_per_user * divisions.len() as i32)?;
+    let running = get_competitions_in_fantasy_tournament(&txn, id)
+        .await?
+        .iter()
+        .any(|c| c.status == CompetitionStatus::Running);
+    if running {
+        return Err(GenericError::Conflict(
+            "A competition is being played. Start the draft when it is over",
+        ));
+    }
+
+    let mut order = get_user_participants_in_tournament(&txn, id).await?;
+    if order.len() < 2 {
+        return Err(GenericError::BadRequest("A draft needs at least two participants"));
+    }
+    // Also those with equal scores are drawn
+    order.shuffle(&mut rand::thread_rng());
+    if settings.order_by == OrderBy::WorstFirst {
+        order.sort_by_key(|p| p.score);
+    }
+    let mut order: Vec<i32> = order.into_iter().map(|p| p.user.id).collect();
+    if settings.order_by == OrderBy::Manual {
+        let (mut given, mut all) = (settings.order.clone(), order.clone());
+        given.sort_unstable();
+        all.sort_unstable();
+        if given != all {
+            return Err(GenericError::BadRequest(
+                "The order must have every participant once. Reload the page if someone has joined",
+            ));
+        }
+        order.clone_from(&settings.order);
+    }
+
+    let pool = pool::all(&txn).await?;
+    for division in &divisions {
+        let there_are = pool.iter().filter(|p| p.division == *division).count();
+        if there_are < order.len() * t.max_picks_per_user as usize {
+            return Err(GenericError::Conflict(
+                "There are not enough players to pick from. Add players from an event first",
+            ));
+        }
+    }
+
+    let picks = fantasy_pick::Entity::find().filter(fantasy_pick::Column::FantasyTournamentId.eq(id));
+    if picks.count(&txn).await.map_err(db_error)? > 0 {
+        if !remove_picks {
+            return Err(GenericError::Conflict(
+                "There are picks already. They have to be removed for a draft",
+            ));
+        }
+        fantasy_pick::Entity::delete_many()
+            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .exec(&txn)
+            .await
+            .map_err(db_error)?;
+    }
+
+    let started = Utc::now().timestamp();
+    let d = Draft::new(
+        settings,
+        order,
+        t.max_picks_per_user,
+        divisions,
+        started,
+        &mut rand::thread_rng(),
+    );
+    save(&txn, id, &d, d.time()).await?;
+    let name = full_name(&txn, &t).await?;
+    for &user in &d.order {
+        let news = News {
+            key: format!("draft:{id}:{started}"),
+            title: format!("The draft has started in {name}"),
+            body: "Open the draft to pick your players. A player is picked for those who run out of time."
+                .into(),
+        };
+        let news = if d.time().is_none() {
+            News {
+                body: "Open the draft to pick your players.".into(),
+                ..news
+            }
+        } else {
+            news
+        };
+        tell(&txn, user, id, news, wants_mail(&txn, user).await?).await?;
+    }
+    tell_turn(&txn, &t, &d).await?;
+    commit(txn).await
+}
+
+async fn wants_mail(db: &impl ConnectionTrait, user: i32) -> Result<bool> {
+    let user = user::Entity::find_by_id(user).one(db).await.map_err(db_error)?;
+    Ok(user.is_some_and(|u| u.email_draft))
+}
+
+/// Only in slow drafts; in a fast one the page says it.
+async fn tell_turn(db: &impl ConnectionTrait, t: &fantasy_tournament::Model, d: &Draft) -> Result<()> {
+    let slow = d.settings.seconds.map_or(true, |s| s >= SLOW);
+    let (Some(user), true, true) = (d.on_clock(), slow, d.status == DraftStatus::Running) else {
+        return Ok(());
+    };
+    let name = full_name(db, t).await?;
+    let news = News {
+        key: format!("turn:{}:{}:{}", t.id, d.started, d.picks.len()),
+        title: format!("It is your turn in the draft of {name}"),
+        body: if d.is_auction() {
+            "Put up a player for the others to bid on.".into()
+        } else {
+            "Pick a player.".into()
+        },
+    };
+    tell(db, user, t.id, news, wants_mail(db, user).await?).await
+}
+
+async fn tell_outbid(
+    db: &impl ConnectionTrait,
+    t: &fantasy_tournament::Model,
+    d: &Draft,
+    user: i32,
+) -> Result<()> {
+    let (Some(lot), true) = (&d.lot, d.settings.bid_seconds >= SLOW) else {
+        return Ok(());
+    };
+    let name = full_name(db, t).await?;
+    let news = News {
+        key: format!("outbid:{}:{}:{}:{}", t.id, d.started, lot.player, lot.bid),
+        title: format!("You have been outbid in the draft of {name}"),
+        body: format!("The highest bid is now {}.", lot.bid),
+    };
+    tell(db, user, t.id, news, wants_mail(db, user).await?).await
+}
+
+/// `seconds` is how long there is from now on.
+async fn save(db: &impl ConnectionTrait, id: i32, d: &Draft, seconds: Option<i64>) -> Result<()> {
+    let running = d.status == DraftStatus::Running;
+    let deadline = seconds
+        .filter(|_| running)
+        .map(|s| (Utc::now() + Duration::seconds(s)).fixed_offset());
+    draft::Entity::insert(draft::ActiveModel {
+        fantasy_tournament_id: Set(id),
+        state: Set(serde_json::to_string(d).map_err(broken)?),
+        in_progress: Set(d.status != DraftStatus::Done),
+        deadline: Set(deadline),
+    })
+    .on_conflict(
+        OnConflict::column(draft::Column::FantasyTournamentId)
+            .update_columns([
+                draft::Column::State,
+                draft::Column::InProgress,
+                draft::Column::Deadline,
+            ])
+            .to_owned(),
+    )
+    .exec_without_returning(db)
+    .await
+    .map_err(db_error)?;
+    Ok(())
+}
+
+pub enum Action {
+    /// Pick a player, or put them up with a first bid
+    Choose { user: i32, player: i32, bid: i32 },
+    Bid { user: i32, player: i32, amount: i32 },
+    Pause,
+    Resume,
+    Undo,
+    /// Do not wait for the one on the clock
+    Hurry,
+    /// The clock says so, unless someone was just in time
+    TimeUp,
+}
+
+/// Everything that happens goes through here, one at a time.
+pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()> {
+    let txn = begin(db).await?;
+    let row = draft::Entity::find_by_id(id)
+        .lock_exclusive()
+        .one(&txn)
+        .await
+        .map_err(db_error)?
+        .filter(|r| r.in_progress)
+        .ok_or(GenericError::Conflict("No draft is going on"))?;
+    let mut d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
+    let t = tournament(&txn, id).await?;
+    let members = members(&txn, id).await?;
+    let gone = d
+        .order
+        .iter()
+        .copied()
+        .filter(|u| !members.contains(u))
+        .collect();
+    let passed = d.without(gone);
+
+    let now = Utc::now();
+    let left = row
+        .deadline
+        .map(|at| (at.with_timezone(&Utc) - now).num_seconds().max(1));
+    let before = d.picks.clone();
+    let outbid = d.lot.as_ref().map(|l| l.bidder);
+    let mut seconds = None;
+    match action {
+        Action::Choose { user, player, bid } => {
+            let division = pool::all(&txn)
+                .await?
+                .iter()
+                .find(|p| p.pdga_number == player && d.divisions.contains(&p.division))
+                .ok_or(GenericError::BadRequest("That player cannot be picked here"))?
+                .division;
+            d.choose(user, player, division, bid)?;
+        }
+        Action::Bid { user, player, amount } => d.bid(user, player, amount)?,
+        Action::Pause => {
+            if d.status != DraftStatus::Running {
+                return Err(GenericError::Conflict("The draft is not running"));
+            }
+            d.status = DraftStatus::Paused;
+            d.seconds_left = left;
+        }
+        Action::Resume => {
+            if d.status != DraftStatus::Paused {
+                return Err(GenericError::Conflict("The draft is not paused"));
+            }
+            d.status = DraftStatus::Running;
+            seconds = d.seconds_left.take();
+        }
+        Action::Undo => {
+            d.undo()?;
+            d.seconds_left = None;
+        }
+        // The time was for someone who has left
+        Action::Hurry | Action::TimeUp if passed => {}
+        Action::Hurry | Action::TimeUp => {
+            let early = row.deadline.map_or(true, |at| at.with_timezone(&Utc) > now);
+            if matches!(action, Action::TimeUp) && early {
+                return Ok(());
+            }
+            let pool: Vec<_> = pool::all(&txn)
+                .await?
+                .into_iter()
+                .map(|p| (p.pdga_number, p.division))
+                .collect();
+            let wishes = match d.on_clock() {
+                Some(user) => wishes(&txn, id, user).await?,
+                None => Vec::new(),
+            };
+            d.time_up(&wishes, &pool)?;
+        }
+    }
+
+    for old in before.iter().filter(|p| !d.picks.contains(p)) {
+        fantasy_pick::Entity::delete_many()
+            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .filter(fantasy_pick::Column::Player.eq(old.player))
+            .exec(&txn)
+            .await
+            .map_err(db_error)?;
+    }
+    for new in d.picks.iter().filter(|p| !before.contains(p)) {
+        fantasy_pick::Entity::insert(fantasy_pick::ActiveModel {
+            id: NotSet,
+            user: Set(new.user),
+            player: Set(new.player),
+            fantasy_tournament_id: Set(id),
+            pick_number: Set(new.slot),
+            division: Set(new.division.into()),
+            benched: Set(new.slot > t.max_picks_per_user - t.bench_size),
+        })
+        .exec(&txn)
+        .await
+        .map_err(db_error)?;
+    }
+    let time = seconds.or_else(|| d.time());
+    save(&txn, id, &d, time).await?;
+    tell_turn(&txn, &t, &d).await?;
+    if let (Action::Bid { user, .. }, Some(outbid)) = (&action, outbid) {
+        if *user != outbid {
+            tell_outbid(&txn, &t, &d, outbid).await?;
+        }
+    }
+    commit(txn).await
+}
+
+/// Ends the draft and gives back the players that were picked in it.
+pub async fn cancel(db: &DatabaseConnection, id: i32) -> Result<()> {
+    let txn = begin(db).await?;
+    let row = draft::Entity::find_by_id(id)
+        .lock_exclusive()
+        .one(&txn)
+        .await
+        .map_err(db_error)?;
+    if !row.is_some_and(|r| r.in_progress) {
+        return Err(GenericError::Conflict("No draft is going on"));
+    }
+    // There were none when it started, and none can be made beside it
+    fantasy_pick::Entity::delete_many()
+        .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+        .exec(&txn)
+        .await
+        .map_err(db_error)?;
+    draft::Entity::delete_by_id(id)
+        .exec(&txn)
+        .await
+        .map_err(db_error)?;
+    commit(txn).await
+}
+
+/// Looks for drafts where the time is up. Never returns.
+pub async fn keep_time(db: DatabaseConnection) {
+    let mut every_second = tokio::time::interval(std::time::Duration::from_secs(1));
+    every_second.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        every_second.tick().await;
+        let due = draft::Entity::find()
+            .filter(draft::Column::InProgress.eq(true))
+            .filter(draft::Column::Deadline.lte(Utc::now().fixed_offset()))
+            .all(&db)
+            .await;
+        match due {
+            Ok(due) => {
+                for id in due.into_iter().map(|d| d.fantasy_tournament_id) {
+                    if let Err(e) = act(&db, id, Action::TimeUp).await {
+                        error!("Unable to go on with the draft in tournament {id}: {e:?}");
+                    }
+                }
+            }
+            Err(e) => error!("Unable to look for drafts: {e}"),
+        }
+    }
+}
+
+async fn wishes(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Vec<i32>> {
+    let row = draft_wish::Entity::find_by_id((id, user))
+        .one(db)
+        .await
+        .map_err(db_error)?;
+    row.map_or(Ok(Vec::new()), |r| {
+        serde_json::from_str(&r.players).map_err(broken)
+    })
+}
+
+pub async fn set_wishes(db: &impl ConnectionTrait, id: i32, user: i32, players: Vec<i32>) -> Result<()> {
+    if players.len() > MAX_WISHES {
+        return Err(GenericError::BadRequest("That is too many players"));
+    }
+    if !members(db, id).await?.contains(&user) {
+        return Err(GenericError::NotPermitted("You do not take part in this tournament"));
+    }
+    draft_wish::Entity::insert(draft_wish::ActiveModel {
+        fantasy_tournament_id: Set(id),
+        user_id: Set(user),
+        players: Set(serde_json::to_string(&players).map_err(broken)?),
+    })
+    .on_conflict(
+        OnConflict::columns([
+            draft_wish::Column::FantasyTournamentId,
+            draft_wish::Column::UserId,
+        ])
+        .update_column(draft_wish::Column::Players)
+        .to_owned(),
+    )
+    .exec_without_returning(db)
+    .await
+    .map_err(db_error)?;
+    Ok(())
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Team {
+    user_id: i32,
+    name: String,
+    /// Empty slots in all divisions
+    empty: i32,
+    /// Only in an auction
+    money: Option<i32>,
+    highest_bid: Option<i32>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct Drafted {
+    user_id: i32,
+    pdga_number: i32,
+    player: String,
+    division: Division,
+    price: Option<i32>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct LotView {
+    pdga_number: i32,
+    player: String,
+    division: Division,
+    bid: i32,
+    bidder: i32,
+    /// Whether the one who asks can bid more
+    can_bid: bool,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DraftView {
+    status: DraftStatus,
+    settings: DraftSettings,
+    slots: i32,
+    divisions: Vec<Division>,
+    /// In the order of the first round
+    teams: Vec<Team>,
+    picks: Vec<Drafted>,
+    on_clock: Option<i32>,
+    coming: Vec<i32>,
+    lot: Option<LotView>,
+    /// Until the time is up, or what was left when it was paused
+    seconds_left: Option<f64>,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct DraftPage {
+    /// The latest one, which may be over
+    draft: Option<DraftView>,
+    /// What the tournament is set to now
+    slots: i32,
+    divisions: Vec<Division>,
+    /// Picks that would have to be removed for a new draft
+    picks: u64,
+    /// The asking user's own list, best first
+    wishes: Vec<i32>,
+}
+
+pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<DraftPage> {
+    let t = tournament(db, id).await?;
+    let row = draft::Entity::find_by_id(id).one(db).await.map_err(db_error)?;
+    let draft = match row {
+        Some(row) => Some(view(db, row, user).await?),
+        None => None,
+    };
+    Ok(DraftPage {
+        draft,
+        slots: t.max_picks_per_user,
+        divisions: divisions(db, id).await?,
+        picks: fantasy_pick::Entity::find()
+            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .count(db)
+            .await
+            .map_err(db_error)?,
+        wishes: wishes(db, id, user).await?,
+    })
+}
+
+async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<DraftView> {
+    let mut d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
+    let members = members(db, row.fantasy_tournament_id).await?;
+    let gone = d
+        .order
+        .iter()
+        .copied()
+        .filter(|u| !members.contains(u))
+        .collect();
+    d.without(gone);
+    let users: HashMap<i32, String> = user::Entity::find()
+        .filter(user::Column::Id.is_in(d.order.clone()))
+        .all(db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|u| (u.id, u.name))
+        .collect();
+    let numbers = d
+        .picks
+        .iter()
+        .map(|p| p.player)
+        .chain(d.lot.iter().map(|l| l.player));
+    let players: HashMap<i32, String> = player::Entity::find()
+        .filter(player::Column::PdgaNumber.is_in(numbers))
+        .all(db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|p| (p.pdga_number, format!("{} {}", p.first_name, p.last_name)))
+        .collect();
+    let player = |n: i32| players.get(&n).cloned().unwrap_or_else(|| format!("#{n}"));
+    let auction = d.is_auction();
+    Ok(DraftView {
+        teams: d
+            .order
+            .iter()
+            .map(|&u| Team {
+                user_id: u,
+                name: users
+                    .get(&u)
+                    .cloned()
+                    .unwrap_or_else(|| "Removed user".into()),
+                empty: d.empty(u),
+                money: auction.then(|| d.money(u)),
+                highest_bid: auction.then(|| d.highest_bid(u)),
+            })
+            .collect(),
+        picks: d
+            .picks
+            .iter()
+            .map(|p| Drafted {
+                user_id: p.user,
+                pdga_number: p.player,
+                player: player(p.player),
+                division: p.division,
+                price: p.price,
+            })
+            .collect(),
+        on_clock: d.on_clock(),
+        coming: d.coming(2 * d.order.len()),
+        lot: d.lot.as_ref().map(|l| LotView {
+            pdga_number: l.player,
+            player: player(l.player),
+            division: l.division,
+            bid: l.bid,
+            bidder: l.bidder,
+            can_bid: d.can_outbid(me),
+        }),
+        seconds_left: match d.status {
+            DraftStatus::Running => row
+                .deadline
+                .map(|at| (at.with_timezone(&Utc) - Utc::now()).num_milliseconds() as f64 / 1000.0),
+            DraftStatus::Paused => d.seconds_left.or_else(|| d.time()).map(|s| s as f64),
+            DraftStatus::Done => None,
+        },
+        status: d.status,
+        slots: d.slots,
+        divisions: d.divisions,
+        settings: d.settings,
+    })
+}
+
+/// Everyone in the tournament's divisions, best first.
+pub async fn players(db: &impl ConnectionTrait, id: i32) -> Result<Vec<pool::PoolPlayer>> {
+    let divisions = divisions(db, id).await?;
+    let mut all = pool::all(db).await?;
+    all.retain(|p| divisions.contains(&p.division));
+    Ok(all)
+}
+

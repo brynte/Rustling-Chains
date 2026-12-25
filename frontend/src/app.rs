@@ -4,7 +4,9 @@ use crate::account::{AccountPage, EmailForm};
 use crate::admin::AdminPage;
 use crate::admin_tournament::AdminTournamentPage;
 use crate::api::{Api, Load, Submit};
+use crate::draft_page::DraftPage;
 use crate::login_form::{self, Mode, Sent};
+use crate::notifications::{NotificationsPage, INBOX};
 use crate::picks::PicksPage;
 use crate::points_page::PointsPage;
 use crate::route::{reset_token, Route};
@@ -12,7 +14,7 @@ use crate::scores::ScoresPage;
 use crate::theme;
 use crate::tournament::TournamentPage;
 use crate::tournaments::TournamentsPage;
-use crate::types::Me;
+use crate::types::{Inbox, Me};
 use crate::widgets::{Ask, Cx, Toasts};
 use egui::RichText;
 use serde_json::json;
@@ -30,8 +32,10 @@ enum Page {
     Tournament(TournamentPage),
     Picks(PicksPage),
     Points(PointsPage),
+    Draft(DraftPage),
     Scores(ScoresPage),
     Account(AccountPage),
+    Notifications(NotificationsPage),
     Admin(AdminPage),
     AdminTournament(AdminTournamentPage),
 }
@@ -49,6 +53,11 @@ pub struct App {
     route: Route,
     page: Option<Page>,
     toasts: Toasts,
+    /// None while nobody is logged in.
+    inbox: Option<Load<Inbox>>,
+    inbox_fetched: f64,
+    /// The latest notification that has been announced.
+    announced: Option<i32>,
 }
 
 impl App {
@@ -68,11 +77,50 @@ impl App {
             route: Route::parse(&current_hash()),
             page: None,
             toasts: Toasts::default(),
+            inbox: None,
+            inbox_fetched: 0.0,
+            announced: None,
         }
     }
 
     fn check_session(&mut self) {
         self.session = Session::Checking(Load::new(self.api.get("/me")));
+    }
+
+    /// Looks for new notifications once a minute.
+    fn poll_inbox(&mut self, ctx: &egui::Context) {
+        const EVERY: f64 = 60.0;
+        let now = ctx.input(|i| i.time);
+        let Some(inbox) = &mut self.inbox else {
+            self.inbox = Some(Load::new(self.api.get(INBOX)));
+            self.inbox_fetched = now;
+            self.announced = None;
+            return;
+        };
+        if now - self.inbox_fetched > EVERY {
+            inbox.reload(self.api.get(INBOX));
+            self.inbox_fetched = now;
+        }
+        if inbox.poll(&self.api) {
+            if let Some(i) = inbox.ok() {
+                let latest = i.items.first();
+                let id = latest.map_or(0, |n| n.id);
+                // Not those that were there when the page was opened.
+                if let (Some(before), Some(n)) = (self.announced, latest) {
+                    if id > before && !n.read {
+                        self.toasts.add(ctx, &n.title);
+                        match &mut self.page {
+                            Some(Page::Tournaments(p)) => p.refresh(&self.api),
+                            Some(Page::Tournament(p)) => p.refresh(&self.api),
+                            Some(Page::Picks(p)) => p.refresh(&self.api),
+                            _ => {}
+                        }
+                    }
+                }
+                self.announced = Some(id);
+            }
+        }
+        ctx.request_repaint_after(std::time::Duration::from_secs(EVERY as u64));
     }
 
     /// Everything before login. Returns the user once known.
@@ -206,6 +254,15 @@ impl App {
                     if me.admin && ui.button("Admin").clicked() {
                         *go = Some(Route::Admin);
                     }
+                    let unread = self.inbox.as_ref().and_then(|i| i.ok()).map_or(0, |i| i.unread);
+                    let bell = if unread > 0 {
+                        crate::widgets::primary_button(&format!("🔔 {unread}"))
+                    } else {
+                        egui::Button::new("🔔")
+                    };
+                    if ui.add(bell).on_hover_text("Notifications").clicked() {
+                        *go = Some(Route::Notifications);
+                    }
                 });
             });
             if let Some(e) = &self.logout.error {
@@ -223,7 +280,11 @@ impl eframe::App for App {
             self.route = route;
             self.page = None;
         }
-        let Some(me) = self.logged_in(ui) else { return };
+        let Some(me) = self.logged_in(ui) else {
+            self.inbox = None;
+            return;
+        };
+        self.poll_inbox(ui.ctx());
         if self.logout.poll(&self.api) {
             self.session = Session::LoggedOut;
             self.page = None;
@@ -248,9 +309,11 @@ impl eframe::App for App {
         let email = &mut self.email;
         let page = self.page.get_or_insert_with(|| match route {
             Route::Account => Page::Account(AccountPage::default()),
+            Route::Notifications => Page::Notifications(NotificationsPage::new(&cx)),
             Route::Admin => Page::Admin(AdminPage::new(&cx)),
             Route::AdminTournament(id) => Page::AdminTournament(AdminTournamentPage::new(&cx, id)),
             Route::Tournaments => Page::Tournaments(TournamentsPage::new(&cx)),
+            Route::Draft(id) => Page::Draft(DraftPage::new(&cx, id)),
             Route::Points(id) => Page::Points(PointsPage::new(&cx, id)),
             Route::Tournament(id) => Page::Tournament(TournamentPage::new(&cx, id)),
             Route::Picks { tournament, user } => Page::Picks(PicksPage::new(&cx, tournament, user)),
@@ -266,7 +329,7 @@ impl eframe::App for App {
                 .show(ui, |ui| {
                     // Only the three columns of a tournament need a wide page.
                     let max = match route {
-                        Route::Tournament(_) => 1200.0,
+                        Route::Tournament(_) | Route::Draft(_) => 1200.0,
                         Route::Admin | Route::AdminTournament(_) => 900.0,
                         _ => 700.0,
                     };
@@ -285,11 +348,13 @@ impl eframe::App for App {
                                 match page {
                                     _ if me.email.is_none() => email.first(ui, &mut cx),
                                     Page::Account(p) => p.show(ui, &mut cx),
+                                    Page::Notifications(p) => p.show(ui, &mut cx),
                                     Page::Admin(p) => p.show(ui, &mut cx),
                                     Page::AdminTournament(p) => p.show(ui, &mut cx),
                                     Page::Tournaments(p) => p.show(ui, &mut cx),
                                     Page::Tournament(p) => p.show(ui, &mut cx),
                                     Page::Picks(p) => p.show(ui, &mut cx),
+                                    Page::Draft(p) => p.show(ui, &mut cx),
                                     Page::Points(p) => p.show(ui, &mut cx),
                                     Page::Scores(p) => p.show(ui, &mut cx),
                                 }
@@ -305,6 +370,11 @@ impl eframe::App for App {
                 self.logout.start(self.api.post("/logout", None::<&()>));
             }
             Some(Ask::ReloadMe) => self.check_session(),
+            Some(Ask::ReloadInbox) => {
+                if let Some(inbox) = &mut self.inbox {
+                    inbox.reload(self.api.get(INBOX));
+                }
+            }
             _ => {}
         }
         if let Some(route) = go {

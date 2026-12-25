@@ -95,12 +95,65 @@ pub async fn keep_updated() {
     }
 }
 
-async fn fetch_all() -> Result<Vec<UpcomingEvent>, String> {
-    let client = reqwest::Client::builder()
+pub(crate) fn client() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (compatible; fantasy-disc-golf)")
         .timeout(Duration::from_secs(60))
         .build()
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| e.to_string())
+}
+
+/// Waits until PDGA may be asked again. Shared by everything that reads many
+/// pages in the background.
+pub(crate) async fn polite() {
+    static LAST: tokio::sync::Mutex<Option<tokio::time::Instant>> = tokio::sync::Mutex::const_new(None);
+    let mut last = LAST.lock().await;
+    if let Some(last) = *last {
+        tokio::time::sleep_until(last + PAUSE).await;
+    }
+    *last = Some(tokio::time::Instant::now());
+}
+
+/// The numbers of the majors and elite events that started in the last year.
+pub(crate) async fn past_big_events() -> Result<Vec<u32>, String> {
+    let today = Utc::now().date_naive();
+    let client = client()?;
+    let mut events = Vec::new();
+    let mut page = 0;
+    loop {
+        let mut query = vec![
+            ("date_filter[min][date]", (today - Days::new(365)).to_string()),
+            ("date_filter[max][date]", (today - Days::new(1)).to_string()),
+            ("page", page.to_string()),
+        ];
+        query.extend(["M", "ES", "NT"].map(|t| ("Tier[]", t.to_string())));
+        polite().await;
+        let html = client
+            .get(SEARCH)
+            .query(&query)
+            .send()
+            .await
+            .and_then(|r| r.error_for_status())
+            .map_err(|e| e.to_string())?
+            .text()
+            .await
+            .map_err(|e| e.to_string())?;
+        events.extend(
+            parse(&html)
+                .into_iter()
+                // Pairs are listed as one player
+                .filter(|e| !e.name.to_lowercase().contains("doubles"))
+                .map(|e| e.id),
+        );
+        page += 1;
+        if page > last_page(&html) || page >= MAX_PAGES {
+            return Ok(events);
+        }
+    }
+}
+
+async fn fetch_all() -> Result<Vec<UpcomingEvent>, String> {
+    let client = client()?;
     let today = Utc::now().date_naive();
     let last = today + Days::new(730);
     let mut all: Vec<UpcomingEvent> = Vec::new();
@@ -113,6 +166,7 @@ async fn fetch_all() -> Result<Vec<UpcomingEvent>, String> {
                 ("page", page.to_string()),
             ];
             query.extend(tiers.iter().map(|t| ("Tier[]", t.to_string())));
+            polite().await;
             let html = client
                 .get(SEARCH)
                 .query(&query)
@@ -138,7 +192,6 @@ async fn fetch_all() -> Result<Vec<UpcomingEvent>, String> {
                     c.events.clone_from(&all);
                 }
             });
-            tokio::time::sleep(PAUSE).await;
             page += 1;
             if page > last_page(&html) || page >= MAX_PAGES {
                 break;

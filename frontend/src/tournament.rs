@@ -1,14 +1,15 @@
 //! One tournament: the trading window, standings, competitions and trades.
 
-use crate::api::{segment, Load, Submit};
+use crate::api::{segment, Api, Load, Submit};
 use crate::create_dialog::{CreateDialog, Outcome};
 use crate::event_picker::EventPicker;
 use crate::route::Route;
 use crate::settings_dialog::{self, SettingsDialog};
+use crate::status;
 use crate::theme;
-use crate::types::{is_placeholder, Competition, ExchangeWindow, Participant, Parts, Tournament};
+use crate::types::{is_placeholder, Competition, Participant, Parts, Tournament, TournamentStatus};
 use crate::widgets::{self, Cx};
-use egui::{Color32, RichText, Ui};
+use egui::{RichText, Ui};
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
@@ -29,7 +30,9 @@ pub struct TournamentPage {
     participants: Load<Vec<Participant>>,
     competitions: Load<Vec<Competition>>,
     trades: Load<Vec<String>>,
-    window: Load<ExchangeWindow>,
+    status: Load<TournamentStatus>,
+    /// Also of the other parts of the tournament.
+    all: Load<Vec<TournamentStatus>>,
     tab: Tab,
     invite: Option<(String, Submit)>,
     add: Option<(EventPicker, Submit)>,
@@ -41,6 +44,12 @@ pub struct TournamentPage {
 }
 
 impl TournamentPage {
+    /// Something has happened to a trading window.
+    pub fn refresh(&mut self, api: &Api) {
+        self.status.reload(api.get(&status_path(self.id)));
+        self.all.reload(api.get("/me/status"));
+    }
+
     pub fn new(cx: &Cx, id: i32) -> Self {
         let api = cx.api;
         Self {
@@ -49,7 +58,8 @@ impl TournamentPage {
             participants: Load::new(api.get(&format!("/fantasy-tournament/{id}/users"))),
             competitions: Load::new(api.get(&format!("/fantasy-tournament/{id}/competitions"))),
             trades: Load::new(api.get(&format!("/fantasy-tournament/{id}/trade-log"))),
-            window: Load::new(api.get(&window_path(id, cx.me))),
+            status: Load::new(api.get(&status_path(id))),
+            all: Load::new(api.get("/me/status")),
             tab: Tab::Standings,
             invite: None,
             add: None,
@@ -64,7 +74,8 @@ impl TournamentPage {
         self.tournament.poll(cx.api);
         self.competitions.poll(cx.api);
         self.trades.poll(cx.api);
-        self.window.poll(cx.api);
+        self.status.poll(cx.api);
+        self.all.poll(cx.api);
         self.participants.poll(cx.api);
         self.parts.poll(cx.api);
 
@@ -74,7 +85,12 @@ impl TournamentPage {
             ui.horizontal_wrapped(|ui| {
                 for part in std::iter::once(&parts.main).chain(&parts.subs) {
                     let here = part.id == self.id;
-                    if ui.selectable_label(here, &part.name).clicked() && !here {
+                    let warn = self.all.ok().is_some_and(|all| {
+                        all.iter()
+                            .any(|s| s.tournament_id == part.id && !s.missing.is_empty())
+                    });
+                    let name = format!("{}{}", if warn { "⚠ " } else { "" }, part.name);
+                    if ui.selectable_label(here, name).clicked() && !here {
                         *cx.go = Some(Route::Tournament(part.id));
                     }
                 }
@@ -95,6 +111,9 @@ impl TournamentPage {
             if owner && ui.button("Settings").clicked() {
                 self.settings = Some(SettingsDialog::new(cx, self.id, sub));
             }
+            if ui.button("Draft").clicked() {
+                *cx.go = Some(Route::Draft(self.id));
+            }
             if ui.button("Points").clicked() {
                 *cx.go = Some(Route::Points(self.id));
             }
@@ -108,9 +127,18 @@ impl TournamentPage {
                 self.remove = Some(Submit::default());
             }
         });
-        if let Some(window) = self.window.ok() {
-            if trading_banner(ui, window) {
-                self.window.reload(cx.api.get(&window_path(self.id, cx.me)));
+        if let Some(status) = self.status.ok().filter(|s| s.member) {
+            if status::draft(ui, status, None) {
+                *cx.go = Some(Route::Draft(self.id));
+            }
+            if status::warning(ui, status, None, true) {
+                *cx.go = Some(Route::Picks {
+                    tournament: self.id,
+                    user: cx.me,
+                });
+            }
+            if status::panel(ui, status) {
+                self.status.reload(cx.api.get(&status_path(self.id)));
             }
         }
         ui.add_space(4.0);
@@ -227,6 +255,7 @@ impl TournamentPage {
                 self.tournament
                     .reload(cx.api.get(&format!("/fantasy-tournament/{id}")));
                 self.parts.reload(cx.api.get(&parts_path(id)));
+                self.status.reload(cx.api.get(&status_path(id)));
             }
         }
         self.settings = None;
@@ -320,7 +349,7 @@ impl TournamentPage {
                 cx.api
                     .get(&format!("/fantasy-tournament/{}/competitions", self.id)),
             );
-            self.window.reload(cx.api.get(&window_path(self.id, cx.me)));
+            self.status.reload(cx.api.get(&status_path(self.id)));
             self.add = None;
             return;
         }
@@ -365,74 +394,6 @@ fn parts_path(tournament: i32) -> String {
     format!("/fantasy-tournament/{tournament}/parts")
 }
 
-pub fn window_path(tournament: i32, user: i32) -> String {
-    format!("/fantasy-tournament/{tournament}/user/{user}/exchange_window")
-}
-
-/// Says whether picks can be changed. True when the countdown has just ended,
-/// so that the status should be fetched again.
-pub fn trading_banner(ui: &mut Ui, window: &ExchangeWindow) -> bool {
-    let mut ended = false;
-    let (color, text) = match window {
-        ExchangeWindow::AllowedToExchange => (theme::GOOD, "Your trading window is open".to_owned()),
-        ExchangeWindow::Closed => (
-            theme::BAD,
-            "Ongoing competition: all trades are closed".to_owned(),
-        ),
-        ExchangeWindow::NotScheduled => (
-            theme::INFO,
-            "No trading window yet: it depends on the competitions".to_owned(),
-        ),
-        ExchangeWindow::AllowedToReorder { window_opens_at } => {
-            let left = window_opens_at
-                .signed_duration_since(chrono::Utc::now())
-                .num_seconds();
-            if left <= 0 {
-                // Ask again now and then until the server agrees.
-                let id = egui::Id::new("window_refetch");
-                let now = ui.input(|i| i.time);
-                let last = ui.data(|d| d.get_temp::<f64>(id)).unwrap_or(f64::MIN);
-                if now - last > 10.0 {
-                    ui.data_mut(|d| d.insert_temp(id, now));
-                    ended = true;
-                }
-            }
-            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
-            (
-                theme::INFO,
-                format!("Your trading window opens in {}", countdown(left)),
-            )
-        }
-    };
-    egui::Frame::new()
-        .fill(color)
-        .corner_radius(8)
-        .inner_margin(egui::Margin::symmetric(14, 9))
-        .show(ui, |ui| {
-            ui.set_width(ui.available_width());
-            ui.label(RichText::new(text).color(Color32::WHITE));
-        });
-    ended
-}
-
-fn countdown(seconds: i64) -> String {
-    let s = seconds.max(0);
-    let (days, h, m, s) = (s / 86400, s / 3600 % 24, s / 60 % 60, s % 60);
-    if days > 0 {
-        format!("{days} d {h:02}:{m:02}:{s:02}")
-    } else {
-        format!("{h:02}:{m:02}:{s:02}")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::countdown;
-
-    #[test]
-    fn counts_down() {
-        assert_eq!(countdown(3661), "01:01:01");
-        assert_eq!(countdown(90000), "1 d 01:00:00");
-        assert_eq!(countdown(-5), "00:00:00");
-    }
+pub fn status_path(tournament: i32) -> String {
+    format!("/fantasy-tournament/{tournament}/status")
 }

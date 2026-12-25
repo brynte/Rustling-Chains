@@ -1,9 +1,10 @@
 //! A participant's picks in one division; the user's own can be changed.
 
-use crate::api::{Load, Submit};
+use crate::api::{Api, Load, Submit};
+use crate::status;
 use crate::theme;
-use crate::tournament::{trading_banner, window_path};
-use crate::types::{Division, ExchangeWindow, Participant, Pick, Picks};
+use crate::tournament::status_path;
+use crate::types::{Division, ExchangeWindow, Participant, Pick, Picks, TournamentStatus};
 use crate::widgets::{self, Cx};
 use egui::{RichText, Ui};
 
@@ -13,7 +14,7 @@ pub struct PicksPage {
     participants: Load<Vec<Participant>>,
     divisions: Load<Vec<Division>>,
     max_picks: Load<i32>,
-    window: Load<ExchangeWindow>,
+    status: Load<TournamentStatus>,
     division: Option<Division>,
     picks: Option<Load<Picks>>,
     /// The picks as edited: each with the text of its number field.
@@ -24,6 +25,11 @@ pub struct PicksPage {
 }
 
 impl PicksPage {
+    /// Something has happened to a trading window.
+    pub fn refresh(&mut self, api: &Api) {
+        self.status.reload(api.get(&status_path(self.tournament)));
+    }
+
     pub fn new(cx: &Cx, tournament: i32, user: i32) -> Self {
         let base = format!("/fantasy-tournament/{tournament}");
         Self {
@@ -32,7 +38,7 @@ impl PicksPage {
             participants: Load::new(cx.api.get(&format!("{base}/users"))),
             divisions: Load::new(cx.api.get(&format!("{base}/divisions"))),
             max_picks: Load::new(cx.api.get(&format!("{base}/max-picks"))),
-            window: Load::new(cx.api.get(&window_path(tournament, user))),
+            status: Load::new(cx.api.get(&status_path(tournament))),
             division: None,
             picks: None,
             draft: Vec::new(),
@@ -77,7 +83,7 @@ impl PicksPage {
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.participants.poll(cx.api);
         self.max_picks.poll(cx.api);
-        self.window.poll(cx.api);
+        self.status.poll(cx.api);
         if self.divisions.poll(cx.api) {
             let first = self
                 .divisions
@@ -118,10 +124,13 @@ impl PicksPage {
             });
         ui.heading(name);
         if self.user == cx.me {
-            if let Some(window) = self.window.ok() {
-                if trading_banner(ui, window) {
-                    self.window
-                        .reload(cx.api.get(&window_path(self.tournament, self.user)));
+            if let Some(status) = self.status.ok().filter(|s| s.member) {
+                if status::draft(ui, status, None) {
+                    *cx.go = Some(crate::route::Route::Draft(self.tournament));
+                }
+                status::warning(ui, status, None, false);
+                if status::panel(ui, status) {
+                    self.status.reload(cx.api.get(&status_path(self.tournament)));
                 }
             }
         }
@@ -164,14 +173,16 @@ impl PicksPage {
         if self.draft.is_empty() {
             widgets::muted(ui, "No picks yet.");
         }
+        // Nothing can be changed beside a draft.
+        let window = self.status.ok().filter(|s| s.draft.is_none()).map(|s| &s.window);
         // Reordering is allowed when no competition is running.
         let editable = own
             && !self.save.busy()
             && matches!(
-                self.window.ok(),
+                window,
                 Some(ExchangeWindow::AllowedToExchange | ExchangeWindow::AllowedToReorder { .. })
             );
-        let can_trade = self.window.ok() == Some(&ExchangeWindow::AllowedToExchange);
+        let can_trade = window == Some(&ExchangeWindow::AllowedToExchange);
         self.list(ui, cx, own, editable, can_trade);
         if own {
             self.buttons(ui, cx, editable, can_trade);
@@ -306,6 +317,7 @@ impl PicksPage {
             cx.toasts.add(ctx, "Pick added");
             self.add = None;
             self.fetch(cx, division);
+            self.status.reload(cx.api.get(&status_path(self.tournament)));
             return;
         }
         let ((send, cancel), close) = widgets::dialog(ctx, "Add pick", |ui| {

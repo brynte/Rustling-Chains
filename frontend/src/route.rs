@@ -8,6 +8,7 @@ pub enum Route {
     Tournament(i32),
     /// What the places are worth in a tournament.
     Points(i32),
+    Draft(i32),
     Picks {
         tournament: i32,
         user: i32,
@@ -17,6 +18,7 @@ pub enum Route {
         competition: i32,
     },
     Account,
+    Notifications,
     Admin,
     AdminTournament(i32),
 }
@@ -36,6 +38,7 @@ impl Route {
         let id = |s: &str| s.parse::<i32>().ok();
         match parts[..] {
             ["tournament", t] => id(t).map(Self::Tournament),
+            ["tournament", t, "draft"] => id(t).map(Self::Draft),
             ["tournament", t, "points"] => id(t).map(Self::Points),
             ["tournament", t, "user", u, "picks"] => id(t)
                 .zip(id(u))
@@ -47,6 +50,7 @@ impl Route {
                 })
             }
             ["account"] => Some(Self::Account),
+            ["notifications"] => Some(Self::Notifications),
             ["admin"] => Some(Self::Admin),
             ["admin", "tournament", t] => id(t).map(Self::AdminTournament),
             _ => None,
@@ -58,6 +62,7 @@ impl Route {
         match self {
             Self::Tournaments => "#/tournaments".into(),
             Self::Tournament(t) => format!("#/tournament/{t}"),
+            Self::Draft(t) => format!("#/tournament/{t}/draft"),
             Self::Points(t) => format!("#/tournament/{t}/points"),
             Self::Picks { tournament, user } => format!("#/tournament/{tournament}/user/{user}/picks"),
             Self::Scores {
@@ -67,6 +72,7 @@ impl Route {
                 format!("#/tournament/{tournament}/competition/{competition}")
             }
             Self::Account => "#/account".into(),
+            Self::Notifications => "#/notifications".into(),
             Self::Admin => "#/admin".into(),
             Self::AdminTournament(t) => format!("#/admin/tournament/{t}"),
         }
@@ -76,11 +82,14 @@ impl Route {
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::Tournaments => None,
-            Self::Tournament(_) | Self::Account | Self::Admin => Some(Self::Tournaments),
-            Self::AdminTournament(_) => Some(Self::Admin),
-            Self::Points(tournament) | Self::Picks { tournament, .. } | Self::Scores { tournament, .. } => {
-                Some(Self::Tournament(tournament))
+            Self::Tournament(_) | Self::Account | Self::Notifications | Self::Admin => {
+                Some(Self::Tournaments)
             }
+            Self::AdminTournament(_) => Some(Self::Admin),
+            Self::Draft(tournament)
+            | Self::Points(tournament)
+            | Self::Picks { tournament, .. }
+            | Self::Scores { tournament, .. } => Some(Self::Tournament(tournament)),
         }
     }
 }
@@ -111,6 +120,8 @@ mod tests {
                 competition: 78195,
             },
             Route::Account,
+            Route::Notifications,
+            Route::Draft(3),
             Route::Admin,
             Route::AdminTournament(3),
         ] {

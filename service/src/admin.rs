@@ -449,6 +449,7 @@ pub async fn create_user(db: &DatabaseConnection, new: NewUser) -> Result<()> {
         name: Set(name),
         admin: Set(new.admin),
         email: Set(Some(email)),
+        ..Default::default()
     })
     .exec(&txn)
     .await
@@ -619,6 +620,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     }
 
     let txn = begin(db).await?;
+    crate::draft::require_none(&txn, id).await?;
     let tournament = find_tournament(&txn, id).await?;
     if tournament.parent_id.is_some() && tournament.owner != new.owner_id {
         return Err(GenericError::BadRequest(
@@ -849,6 +851,7 @@ pub async fn set_pick(db: &DatabaseConnection, tournament_id: i32, pick: SetPick
     let txn = begin(db).await?;
     let tournament = find_tournament(&txn, tournament_id).await?;
     require_member(&txn, tournament_id, pick.user_id).await?;
+    crate::draft::require_none(&txn, tournament_id).await?;
     if !(1..=tournament.max_picks_per_user).contains(&pick.slot) {
         return Err(GenericError::BadRequest("There is no such slot"));
     }
@@ -894,6 +897,7 @@ pub async fn set_pick(db: &DatabaseConnection, tournament_id: i32, pick: SetPick
 const UNKNOWN_PLAYER: &str = "No such player. Players are known once a competition they play in is added";
 
 pub async fn remove_pick(db: &DatabaseConnection, tournament_id: i32, pick_id: i32) -> Result<()> {
+    crate::draft::require_none(db, tournament_id).await?;
     fantasy_pick::Entity::delete_many()
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
         .filter(fantasy_pick::Column::Id.eq(pick_id))

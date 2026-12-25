@@ -12,6 +12,12 @@ pub struct Model {
     pub admin: bool,
     /// Missing for accounts from before addresses were required
     pub email: Option<String>,
+    /// Whether to mail when a trading window opens
+    pub email_window: bool,
+    /// Whether to mail when the roster is not full
+    pub email_roster: bool,
+    /// Whether to mail about drafts
+    pub email_draft: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

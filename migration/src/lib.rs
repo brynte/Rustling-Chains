@@ -14,6 +14,8 @@ mod m20261225_170000_pdga_tiers;
 mod m20261225_180000_jomez_instead_of_silver;
 mod m20261225_190000_points_systems;
 mod m20261225_200000_sub_tournaments;
+mod m20261225_210000_notifications;
+mod m20261225_220000_drafts;
 mod macros;
 
 pub struct Migrator;
@@ -36,6 +38,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_180000_jomez_instead_of_silver::Migration),
             Box::new(m20261225_190000_points_systems::Migration),
             Box::new(m20261225_200000_sub_tournaments::Migration),
+            Box::new(m20261225_210000_notifications::Migration),
+            Box::new(m20261225_220000_drafts::Migration),
         ]
     }
 }

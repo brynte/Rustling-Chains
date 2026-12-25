@@ -10,6 +10,8 @@ pub enum Ask {
     LogOut,
     /// The user's own details have changed.
     ReloadMe,
+    /// Notifications have been read.
+    ReloadInbox,
 }
 
 /// What a page needs from the app while it is drawn.

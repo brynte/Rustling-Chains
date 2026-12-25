@@ -33,6 +33,13 @@ async fn main() -> Result<(), rocket::Error> {
     // Upcoming events to choose from when adding a competition
     tokio::spawn(service::calendar::keep_updated());
 
+    // Tell participants about their trading windows and rosters
+    tokio::spawn(async { service::notify::keep_running(api::get_db().await).await });
+
+    // The clock of the drafts, and the players to pick from
+    tokio::spawn(async { service::draft::keep_time(api::get_db().await).await });
+    tokio::spawn(async { service::pool::keep_updated(api::get_db().await).await });
+
     // Start the background task to insert new players into the database
     tokio::spawn(async move {
         let db = api::get_db().await;

@@ -45,7 +45,9 @@ impl FantasyPick {
         let actual_player_div: Division = match actual_player_div {
             Err(_) => Err(GenericError::UnknownError("Unable to get player division")),
             Ok(None) => {
-                if let Ok(Some(player)) = player::Entity::find_by_id(self.pdga_number).one(db).await {
+                if let Some(division) = crate::pool::division_of(db, self.pdga_number).await? {
+                    Ok(division)
+                } else if let Ok(Some(player)) = player::Entity::find_by_id(self.pdga_number).one(db).await {
                     if let Ok(Some(div)) = player
                         .find_related(player_division_in_fantasy_tournament::Entity)
                         .all(db)

@@ -1,6 +1,6 @@
 //! What the server sends and takes (see `service/src/dto`).
 
-use chrono::{DateTime, FixedOffset, NaiveDate};
+use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -276,6 +276,273 @@ pub enum ExchangeWindow {
     Closed,
     /// No competition is planned or finished yet.
     NotScheduled,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct NextCompetition {
+    pub name: String,
+    pub start_date: NaiveDate,
+    /// When that day begins (UTC).
+    pub starts_at: DateTime<Utc>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Missing {
+    pub division: Division,
+    pub empty: i32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DraftNow {
+    pub paused: bool,
+    pub my_turn: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DraftModel {
+    Snake,
+    ThirdRoundReversal,
+    ThueMorse,
+    Linear,
+    RandomRounds,
+    Auction,
+}
+
+impl DraftModel {
+    pub const ALL: [Self; 6] = [
+        Self::Snake,
+        Self::ThirdRoundReversal,
+        Self::ThueMorse,
+        Self::Linear,
+        Self::RandomRounds,
+        Self::Auction,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Snake => "Snake",
+            Self::ThirdRoundReversal => "Snake with third round reversal",
+            Self::ThueMorse => "Thue-Morse",
+            Self::Linear => "Fixed order",
+            Self::RandomRounds => "New random order every round",
+            Self::Auction => "Auction",
+        }
+    }
+
+    pub fn about(self) -> &'static str {
+        match self {
+            Self::Snake => "The order turns every round: 1-2-3, 3-2-1, 1-2-3.",
+            Self::ThirdRoundReversal => {
+                "As snake, but round 3 goes the same way as round 2. It evens out the advantage of picking \
+                 first."
+            }
+            Self::ThueMorse => {
+                "Takes turns at taking turns. With two: 1-2, 2-1, 2-1, 1-2. With more, another one starts \
+                 each round: 1-2-3, 2-3-1, 3-1-2, 2-3-1."
+            }
+            Self::Linear => "The same order every round: 1-2-3, 1-2-3. Good with last place first.",
+            Self::RandomRounds => "The order of every round is drawn when the draft starts.",
+            Self::Auction => {
+                "Take turns to put up a player. Everyone bids from the same budget, and the highest bid \
+                 gets the player."
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum OrderBy {
+    Random,
+    WorstFirst,
+    Manual,
+}
+
+impl OrderBy {
+    pub const ALL: [Self; 3] = [Self::Random, Self::WorstFirst, Self::Manual];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Random => "Random",
+            Self::WorstFirst => "Last in the standings first",
+            Self::Manual => "I choose",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DraftSettings {
+    pub model: DraftModel,
+    pub order_by: OrderBy,
+    pub order: Vec<i32>,
+    /// None for no limit.
+    pub seconds: Option<i64>,
+    pub bid_seconds: i64,
+    pub budget: i32,
+}
+
+#[derive(Serialize)]
+pub struct StartDraft {
+    #[serde(flatten)]
+    pub settings: DraftSettings,
+    pub remove_picks: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum DraftStatus {
+    Running,
+    Paused,
+    Done,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Team {
+    pub user_id: i32,
+    pub name: String,
+    pub empty: i32,
+    /// Only in an auction.
+    pub money: Option<i32>,
+    pub highest_bid: Option<i32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Drafted {
+    pub user_id: i32,
+    pub pdga_number: i32,
+    pub player: String,
+    pub division: Division,
+    pub price: Option<i32>,
+}
+
+/// The player that is being bid for.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Lot {
+    pub pdga_number: i32,
+    pub player: String,
+    pub division: Division,
+    pub bid: i32,
+    pub bidder: i32,
+    pub can_bid: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Draft {
+    pub status: DraftStatus,
+    pub settings: DraftSettings,
+    pub slots: i32,
+    /// In the order of the first round.
+    pub teams: Vec<Team>,
+    pub picks: Vec<Drafted>,
+    pub on_clock: Option<i32>,
+    pub coming: Vec<i32>,
+    pub lot: Option<Lot>,
+    pub seconds_left: Option<f64>,
+}
+
+impl Draft {
+    pub fn is_auction(&self) -> bool {
+        self.settings.model == DraftModel::Auction
+    }
+
+    pub fn name(&self, user: i32) -> &str {
+        self.teams
+            .iter()
+            .find(|t| t.user_id == user)
+            .map_or("?", |t| &t.name)
+    }
+
+    /// Empty slots in a division.
+    pub fn free(&self, user: i32, division: Division) -> i32 {
+        let has = self
+            .picks
+            .iter()
+            .filter(|p| p.user_id == user && p.division == division)
+            .count();
+        self.slots - has as i32
+    }
+
+    pub fn taken(&self) -> std::collections::HashSet<i32> {
+        self.picks
+            .iter()
+            .map(|p| p.pdga_number)
+            .chain(self.lot.iter().map(|l| l.pdga_number))
+            .collect()
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct DraftPageData {
+    /// The latest one, which may be over.
+    pub draft: Option<Draft>,
+    pub slots: i32,
+    pub divisions: Vec<Division>,
+    pub picks: u64,
+    pub wishes: Vec<i32>,
+}
+
+/// Someone who can be picked.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PoolPlayer {
+    pub pdga_number: i32,
+    pub name: String,
+    pub division: Division,
+    pub rating: Option<i32>,
+}
+
+impl PoolPlayer {
+    pub fn about(&self) -> String {
+        let rating = self.rating.map_or(String::new(), |r| format!(" · Rating {r}"));
+        format!("{}{rating} · #{}", self.division.label(), self.pdga_number)
+    }
+
+    /// Whether the name or number has all of the words, given in lower case.
+    pub fn matches(&self, words: &[String]) -> bool {
+        let name = self.name.to_lowercase();
+        let number = self.pdga_number.to_string();
+        words
+            .iter()
+            .all(|w| name.contains(w.as_str()) || number.starts_with(w.as_str()))
+    }
+}
+
+/// Where the user stands in a tournament before its next competition.
+#[derive(Clone, Debug, Deserialize)]
+pub struct TournamentStatus {
+    pub tournament_id: i32,
+    pub parent_id: Option<i32>,
+    pub name: String,
+    /// False for an admin who only looks.
+    pub member: bool,
+    /// Set while a draft is going on.
+    pub draft: Option<DraftNow>,
+    pub window: ExchangeWindow,
+    pub running: Option<String>,
+    pub next: Option<NextCompetition>,
+    pub missing: Vec<Missing>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Notification {
+    pub id: i32,
+    pub tournament_id: i32,
+    pub title: String,
+    pub body: String,
+    pub created_at: DateTime<FixedOffset>,
+    pub read: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Inbox {
+    pub unread: u64,
+    /// The latest first.
+    pub items: Vec<Notification>,
+}
+
+/// Which notifications also come by e-mail.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MailSettings {
+    pub window: bool,
+    pub roster: bool,
+    pub draft: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

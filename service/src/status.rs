@@ -1,0 +1,169 @@
+//! Where a participant stands before the next competition: the trading window
+//! and the slots that are still empty.
+
+use crate::admin::db_error;
+use crate::draft::DraftNow;
+use crate::dto::{Division, ExchangeWindowStatus};
+use crate::error::GenericError;
+use crate::get_competitions_in_fantasy_tournament;
+use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use entity::sea_orm_active_enums::{CompetitionStatus, FantasyTournamentInvitationStatus};
+use entity::{
+    competition, fantasy_pick, fantasy_tournament, fantasy_tournament_division, user_in_fantasy_tournament,
+};
+use rocket_okapi::okapi::schemars::{self, JsonSchema};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
+use serde::Serialize;
+
+type Result<T> = std::result::Result<T, GenericError>;
+
+#[derive(Serialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct NextCompetition {
+    pub name: String,
+    pub start_date: NaiveDate,
+    /// When that day begins (UTC). The window closes when the play starts.
+    pub starts_at: DateTime<Utc>,
+}
+
+#[derive(Serialize, JsonSchema, Debug, Clone, PartialEq)]
+pub struct Missing {
+    pub division: Division,
+    pub empty: i32,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct TournamentStatus {
+    tournament_id: i32,
+    parent_id: Option<i32>,
+    name: String,
+    /// False for an admin who only looks
+    member: bool,
+    /// Set while a draft is going on; picks cannot be changed beside it
+    draft: Option<DraftNow>,
+    window: ExchangeWindowStatus,
+    /// The competition being played
+    running: Option<String>,
+    next: Option<NextCompetition>,
+    /// The divisions with empty slots
+    missing: Vec<Missing>,
+}
+
+/// The next one from today on. A competition that never started does not count.
+pub(crate) fn next_of(competitions: &[competition::Model], now: DateTime<Utc>) -> Option<NextCompetition> {
+    competitions
+        .iter()
+        .filter(|c| c.status == CompetitionStatus::NotStarted && c.start_date >= now.date_naive())
+        .min_by_key(|c| c.start_date)
+        .map(|c| NextCompetition {
+            name: c.name.trim().to_owned(),
+            start_date: c.start_date,
+            starts_at: c.start_date.and_time(NaiveTime::MIN).and_utc(),
+        })
+}
+
+/// With the main tournament's name before a part's.
+pub(crate) async fn full_name(db: &impl ConnectionTrait, t: &fantasy_tournament::Model) -> Result<String> {
+    let Some(parent) = t.parent_id else {
+        return Ok(t.name.clone());
+    };
+    let main = fantasy_tournament::Entity::find_by_id(parent)
+        .one(db)
+        .await
+        .map_err(db_error)?;
+    Ok(main.map_or_else(|| t.name.clone(), |m| format!("{} – {}", m.name, t.name)))
+}
+
+pub(crate) async fn missing(
+    db: &impl ConnectionTrait,
+    tournament: &fantasy_tournament::Model,
+    user_id: i32,
+) -> Result<Vec<Missing>> {
+    let picks = fantasy_pick::Entity::find()
+        .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament.id))
+        .filter(fantasy_pick::Column::User.eq(user_id))
+        .filter(fantasy_pick::Column::PickNumber.lte(tournament.max_picks_per_user))
+        .all(db)
+        .await
+        .map_err(db_error)?;
+    let divisions = fantasy_tournament_division::Entity::find()
+        .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(tournament.id))
+        .order_by_asc(fantasy_tournament_division::Column::Id)
+        .all(db)
+        .await
+        .map_err(db_error)?;
+    Ok(divisions
+        .into_iter()
+        .map(|d| Missing {
+            empty: tournament.max_picks_per_user
+                - picks.iter().filter(|p| p.division == d.division).count() as i32,
+            division: d.division.into(),
+        })
+        .filter(|m| m.empty > 0)
+        .collect())
+}
+
+pub(crate) async fn members(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Vec<i32>> {
+    Ok(user_in_fantasy_tournament::Entity::find()
+        .filter(user_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(
+            user_in_fantasy_tournament::Column::InvitationStatus
+                .eq(FantasyTournamentInvitationStatus::Accepted),
+        )
+        .all(db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|m| m.user_id)
+        .collect())
+}
+
+pub async fn of_tournament(
+    db: &impl ConnectionTrait,
+    tournament_id: i32,
+    user_id: i32,
+) -> Result<TournamentStatus> {
+    let tournament = fantasy_tournament::Entity::find_by_id(tournament_id)
+        .one(db)
+        .await
+        .map_err(db_error)?
+        .ok_or(GenericError::NotFound("No such tournament"))?;
+    let competitions = get_competitions_in_fantasy_tournament(db, tournament_id).await?;
+    let member = members(db, tournament_id).await?.contains(&user_id);
+    Ok(TournamentStatus {
+        member,
+        draft: crate::draft::now(db, tournament_id, user_id).await?,
+        window: ExchangeWindowStatus::new(db, user_id as u32, tournament_id as u32).await?,
+        running: competitions
+            .iter()
+            .find(|c| c.status == CompetitionStatus::Running)
+            .map(|c| c.name.trim().to_owned()),
+        next: next_of(&competitions, Utc::now()),
+        missing: if member {
+            missing(db, &tournament, user_id).await?
+        } else {
+            Vec::new()
+        },
+        tournament_id,
+        parent_id: tournament.parent_id,
+        name: tournament.name,
+    })
+}
+
+/// In every tournament that the user takes part in.
+pub async fn of_user(db: &impl ConnectionTrait, user_id: i32) -> Result<Vec<TournamentStatus>> {
+    let memberships = user_in_fantasy_tournament::Entity::find()
+        .filter(user_in_fantasy_tournament::Column::UserId.eq(user_id))
+        .filter(
+            user_in_fantasy_tournament::Column::InvitationStatus
+                .eq(FantasyTournamentInvitationStatus::Accepted),
+        )
+        .order_by_asc(user_in_fantasy_tournament::Column::FantasyTournamentId)
+        .all(db)
+        .await
+        .map_err(db_error)?;
+    let mut all = Vec::new();
+    for m in memberships {
+        all.push(of_tournament(db, m.fantasy_tournament_id, user_id).await?);
+    }
+    Ok(all)
+}

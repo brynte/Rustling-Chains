@@ -52,8 +52,10 @@ impl ExchangeWindowStatus {
                 .find(|(user, _)| user.user.id == user_id as i32)
                 .map(|(_, time)| time)
             {
+                // In a big tournament everyone may trade before the last ones' turn comes
+                let last = super::exchange_windows::last_window_opens_at(db, tournament as i32).await?;
                 Ok(Self::AllowedToReorder {
-                    window_opens_at: time,
+                    window_opens_at: last.map_or(time, |last| time.min(last)),
                 })
             } else if let Some(time) =
                 // Before the first competition everyone may trade from the evening before it

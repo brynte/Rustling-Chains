@@ -17,6 +17,8 @@ use account::*;
 use admin::*;
 use authenticate::*;
 use mutation::*;
+use draft::*;
+use notifications::*;
 use parts::*;
 use placeholder::*;
 use query::*;
@@ -28,6 +30,8 @@ pub mod account;
 pub mod admin;
 pub mod authenticate;
 pub mod mutation;
+pub mod draft;
+pub mod notifications;
 pub mod parts;
 pub mod placeholder;
 pub mod query;
@@ -89,6 +93,20 @@ pub fn routes() -> Vec<Route> {
         get_competitions,
         add_placeholder,
         get_parts,
+        get_draft,
+        get_draft_players,
+        add_draft_players,
+        start_draft,
+        draft_pick,
+        draft_bid,
+        set_draft_wishes,
+        control_draft,
+        my_status,
+        my_tournament_status,
+        my_notifications,
+        read_notifications,
+        my_mail_settings,
+        set_my_mail_settings,
         get_settings,
         set_settings,
         add_sub_tournament,

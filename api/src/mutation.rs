@@ -107,6 +107,7 @@ pub(crate) async fn add_pick(
         ))?
     }
     let db = db.inner();
+    service::draft::require_none(db, fantasy_tournament_id).await?;
     let user = user.to_user_model()?;
     if service::check_if_user_in_tournament(db, user.id, fantasy_tournament_id)
         .await
@@ -154,6 +155,7 @@ pub(crate) async fn add_picks(
     division: service::dto::Division,
 ) -> Result<String, GenericError> {
     let db = db.inner();
+    service::draft::require_none(db, fantasy_tournament_id).await?;
     let user = user.to_user_model()?;
     if user.id != user_id && !user.admin {
         return Err(UserError::NotPermitted("You are not permitted to add picks for this user").into());

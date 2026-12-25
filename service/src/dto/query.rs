@@ -13,6 +13,7 @@ impl UserLogin {
             name: Set(self.username.clone()),
             admin: Set(false),
             email: Set(Some(self.email.clone())),
+            ..Default::default()
         }
     }
     pub(super) fn active_authentication(

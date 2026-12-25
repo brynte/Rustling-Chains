@@ -1,0 +1,613 @@
+//! The rules of a draft, without the database: whose turn it is, who may take
+//! whom, and what an auction costs.
+
+use crate::dto::Division;
+use crate::error::GenericError;
+use rand::seq::SliceRandom;
+use rand::Rng;
+use rocket_okapi::okapi::schemars::{self, JsonSchema};
+use serde::{Deserialize, Serialize};
+
+type Result<T> = std::result::Result<T, GenericError>;
+
+const LONGEST: i64 = 7 * 24 * 3600;
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+pub enum DraftModel {
+    /// Every other round backwards
+    Snake,
+    /// As snake, but the third round goes the same way as the second
+    ThirdRoundReversal,
+    /// The Thue-Morse sequence, for any number of participants: pick k goes to
+    /// the digit sum of k in base n, modulo n
+    ThueMorse,
+    /// The same order every round
+    Linear,
+    /// A new random order every round
+    RandomRounds,
+    /// Take turns to put up a player, who goes to the highest bid
+    Auction,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+pub enum OrderBy {
+    Random,
+    /// Last in the standings first
+    WorstFirst,
+    /// As given in `order`
+    Manual,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct DraftSettings {
+    pub model: DraftModel,
+    pub order_by: OrderBy,
+    #[serde(default)]
+    pub order: Vec<i32>,
+    /// To pick or put up a player; none for no limit
+    pub seconds: Option<i64>,
+    /// After the latest bid in an auction
+    pub bid_seconds: i64,
+    /// For each participant in an auction
+    pub budget: i32,
+}
+
+impl DraftSettings {
+    /// `slots` is how many players each participant gets.
+    pub fn check(&self, slots: i32) -> Result<()> {
+        if self.seconds.is_some_and(|s| !(5..=LONGEST).contains(&s)) {
+            return Err(GenericError::BadRequest(
+                "The time for a pick must be between 5 seconds and 7 days",
+            ));
+        }
+        if self.model == DraftModel::Auction {
+            if !(5..=LONGEST).contains(&self.bid_seconds) {
+                return Err(GenericError::BadRequest(
+                    "The time for a bid must be between 5 seconds and 7 days",
+                ));
+            }
+            if !(slots..=1_000_000).contains(&self.budget) {
+                return Err(GenericError::BadRequest(
+                    "The budget must be at least 1 for each pick, and at most 1000000",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+pub enum DraftStatus {
+    Running,
+    Paused,
+    Done,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Made {
+    pub user: i32,
+    pub player: i32,
+    pub division: Division,
+    pub slot: i32,
+    /// Only in an auction
+    pub price: Option<i32>,
+    /// Where in the order this was, to return to when it is undone
+    turn: usize,
+}
+
+/// The player that is being bid for.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Lot {
+    pub player: i32,
+    pub division: Division,
+    pub bid: i32,
+    pub bidder: i32,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Draft {
+    /// When it started, which tells drafts of the same tournament apart
+    pub started: i64,
+    pub settings: DraftSettings,
+    /// How many each gets in every division
+    pub slots: i32,
+    pub divisions: Vec<Division>,
+    pub status: DraftStatus,
+    /// The first round
+    pub order: Vec<i32>,
+    /// All rounds. Those who are done are passed over.
+    turns: Vec<i32>,
+    turn: usize,
+    pub picks: Vec<Made>,
+    pub lot: Option<Lot>,
+    /// What was left of the time when it was paused
+    pub seconds_left: Option<i64>,
+    /// Those who have left the tournament
+    #[serde(skip)]
+    pub gone: Vec<i32>,
+}
+
+/// `base` is at least 2.
+fn digit_sum(mut number: usize, base: usize) -> usize {
+    let mut sum = 0;
+    while number > 0 {
+        sum += number % base;
+        number /= base;
+    }
+    sum
+}
+
+fn turns(model: DraftModel, order: &[i32], rounds: usize, rng: &mut impl Rng) -> Vec<i32> {
+    (0..rounds)
+        .flat_map(|round| {
+            let mut order = order.to_vec();
+            let backwards = match model {
+                DraftModel::Snake => round % 2 == 1,
+                DraftModel::ThirdRoundReversal => round == 1 || (round >= 2 && round % 2 == 0),
+                DraftModel::ThueMorse
+                | DraftModel::Linear
+                | DraftModel::RandomRounds
+                | DraftModel::Auction => false,
+            };
+            if backwards {
+                order.reverse();
+            }
+            // Within a round only the last digit changes, so it is the same order
+            // with another one first
+            if model == DraftModel::ThueMorse && order.len() > 1 {
+                let n = order.len();
+                order.rotate_left(digit_sum(round, n) % n);
+            }
+            if model == DraftModel::RandomRounds && round > 0 {
+                order.shuffle(rng);
+            }
+            order
+        })
+        .collect()
+}
+
+impl Draft {
+    pub fn new(
+        settings: DraftSettings,
+        order: Vec<i32>,
+        slots: i32,
+        divisions: Vec<Division>,
+        started: i64,
+        rng: &mut impl Rng,
+    ) -> Self {
+        let rounds = slots as usize * divisions.len();
+        Self {
+            started,
+            turns: turns(settings.model, &order, rounds, rng),
+            settings,
+            slots,
+            divisions,
+            status: DraftStatus::Running,
+            order,
+            turn: 0,
+            picks: Vec::new(),
+            lot: None,
+            seconds_left: None,
+            gone: Vec::new(),
+        }
+    }
+
+    pub fn is_auction(&self) -> bool {
+        self.settings.model == DraftModel::Auction
+    }
+
+    /// Empty slots of a participant in a division.
+    pub fn free(&self, user: i32, division: Division) -> i32 {
+        let has = self
+            .picks
+            .iter()
+            .filter(|p| p.user == user && p.division == division)
+            .count();
+        self.slots - has as i32
+    }
+
+    pub fn empty(&self, user: i32) -> i32 {
+        self.divisions.iter().map(|d| self.free(user, *d)).sum()
+    }
+
+    fn active(&self, user: i32) -> bool {
+        !self.gone.contains(&user) && self.empty(user) > 0
+    }
+
+    /// Who is to pick or put up a player. None when everyone is done, and while
+    /// a player is being bid for.
+    pub fn on_clock(&self) -> Option<i32> {
+        if self.status == DraftStatus::Done || self.lot.is_some() {
+            return None;
+        }
+        self.turns.get(self.turn).copied()
+    }
+
+    /// Those who follow the one on the clock, or who put up the current player.
+    pub fn coming(&self, count: usize) -> Vec<i32> {
+        if self.status == DraftStatus::Done {
+            return Vec::new();
+        }
+        // How many more turns each has
+        let mut left: Vec<(i32, i32)> = self.order.iter().map(|u| (*u, self.empty(*u))).collect();
+        let first = self.turn + 1;
+        if let Some((_, n)) = left.iter_mut().find(|(u, _)| Some(*u) == self.on_clock()) {
+            *n -= 1;
+        }
+        (first..first + self.turns.len())
+            .map(|i| self.turns[i % self.turns.len()])
+            .filter(|u| !self.gone.contains(u))
+            .filter(|u| match left.iter_mut().find(|(l, _)| l == u) {
+                Some((_, n)) if *n > 0 => {
+                    // An auction does not say who will be full when
+                    *n -= i32::from(!self.is_auction());
+                    true
+                }
+                _ => false,
+            })
+            .take(count)
+            .collect()
+    }
+
+    /// What a participant has left to spend.
+    pub fn money(&self, user: i32) -> i32 {
+        let spent: i32 = self
+            .picks
+            .iter()
+            .filter(|p| p.user == user)
+            .filter_map(|p| p.price)
+            .sum();
+        self.settings.budget - spent
+    }
+
+    /// One must be kept for each of the other empty slots.
+    pub fn highest_bid(&self, user: i32) -> i32 {
+        (self.money(user) - (self.empty(user) - 1).max(0)).max(0)
+    }
+
+    pub fn is_taken(&self, player: i32) -> bool {
+        self.picks.iter().any(|p| p.player == player) || self.lot.as_ref().is_some_and(|l| l.player == player)
+    }
+
+    fn require_running(&self) -> Result<()> {
+        match self.status {
+            DraftStatus::Running => Ok(()),
+            DraftStatus::Paused => Err(GenericError::Conflict("The draft is paused")),
+            DraftStatus::Done => Err(GenericError::Conflict("The draft is over")),
+        }
+    }
+
+    /// Goes to the next one with an empty slot, or ends the draft.
+    fn settle(&mut self) {
+        if self.lot.is_some() {
+            return;
+        }
+        if !self.order.iter().any(|u| self.active(*u)) {
+            self.status = DraftStatus::Done;
+            return;
+        }
+        self.turn %= self.turns.len();
+        while !self.active(self.turns[self.turn]) {
+            self.turn = (self.turn + 1) % self.turns.len();
+        }
+    }
+
+    /// Someone may have left since the last time. True when that gives the turn
+    /// to someone else, whose time starts now.
+    pub fn without(&mut self, gone: Vec<i32>) -> bool {
+        self.gone = gone;
+        if self.status == DraftStatus::Done {
+            return false;
+        }
+        let before = self.on_clock();
+        if self.lot.as_ref().is_some_and(|l| self.gone.contains(&l.bidder)) {
+            self.lot = None;
+        }
+        self.settle();
+        before != self.on_clock()
+    }
+
+    fn give(&mut self, user: i32, player: i32, division: Division, price: Option<i32>) {
+        let slot = (1..)
+            .find(|s| {
+                !self
+                    .picks
+                    .iter()
+                    .any(|p| p.user == user && p.division == division && p.slot == *s)
+            })
+            .unwrap_or(1);
+        self.picks.push(Made {
+            user,
+            player,
+            division,
+            slot,
+            price,
+            turn: self.turn,
+        });
+        self.lot = None;
+        self.turn += 1;
+        self.settle();
+    }
+
+    /// Picks the player, or puts them up with a first bid in an auction.
+    pub fn choose(&mut self, user: i32, player: i32, division: Division, bid: i32) -> Result<()> {
+        self.require_running()?;
+        if self.lot.is_some() {
+            return Err(GenericError::Conflict("A player is being bid for already"));
+        }
+        if self.on_clock() != Some(user) {
+            return Err(GenericError::Conflict("It is not your turn"));
+        }
+        if self.is_taken(player) {
+            return Err(GenericError::Conflict("That player is taken"));
+        }
+        if self.free(user, division) <= 0 {
+            return Err(GenericError::Conflict("You have no empty slot in that division"));
+        }
+        if !self.is_auction() {
+            self.give(user, player, division, None);
+            return Ok(());
+        }
+        if !(1..=self.highest_bid(user)).contains(&bid) {
+            return Err(GenericError::BadRequest("You cannot bid that much"));
+        }
+        self.lot = Some(Lot {
+            player,
+            division,
+            bid,
+            bidder: user,
+        });
+        self.sell_if_nobody_can_bid();
+        Ok(())
+    }
+
+    pub fn can_outbid(&self, user: i32) -> bool {
+        self.lot.as_ref().is_some_and(|lot| {
+            lot.bidder != user
+                && self.order.contains(&user)
+                && !self.gone.contains(&user)
+                && self.free(user, lot.division) > 0
+                && self.highest_bid(user) > lot.bid
+        })
+    }
+
+    fn sell_if_nobody_can_bid(&mut self) {
+        if !self.order.iter().any(|u| self.can_outbid(*u)) {
+            self.sell();
+        }
+    }
+
+    fn sell(&mut self) {
+        if let Some(lot) = self.lot.take() {
+            self.give(lot.bidder, lot.player, lot.division, Some(lot.bid));
+        }
+    }
+
+    /// `player` is who the bidder saw, so that a late bid is not for the next one.
+    pub fn bid(&mut self, user: i32, player: i32, amount: i32) -> Result<()> {
+        self.require_running()?;
+        let lot = match &self.lot {
+            Some(lot) if lot.player == player => lot,
+            _ => return Err(GenericError::Conflict("The bidding for that player is over")),
+        };
+        if lot.bidder == user {
+            return Err(GenericError::Conflict("You have the highest bid already"));
+        }
+        if amount <= lot.bid {
+            return Err(GenericError::Conflict("Someone has bid as much already"));
+        }
+        if !self.can_outbid(user) || amount > self.highest_bid(user) {
+            return Err(GenericError::BadRequest("You cannot bid that much"));
+        }
+        if let Some(lot) = &mut self.lot {
+            lot.bid = amount;
+            lot.bidder = user;
+        }
+        self.sell_if_nobody_can_bid();
+        Ok(())
+    }
+
+    /// When the time is up: the highest bid wins, or a player is chosen for the
+    /// one on the clock. `wishes` are theirs, and `pool` is best first.
+    pub fn time_up(&mut self, wishes: &[i32], pool: &[(i32, Division)]) -> Result<()> {
+        self.require_running()?;
+        if self.lot.is_some() {
+            self.sell();
+            return Ok(());
+        }
+        let Some(user) = self.on_clock() else {
+            return Ok(());
+        };
+        let fits = |(player, division): &&(i32, Division)| {
+            !self.is_taken(*player) && self.divisions.contains(division) && self.free(user, *division) > 0
+        };
+        let wished = wishes
+            .iter()
+            .find_map(|w| pool.iter().filter(|(p, _)| p == w).find(fits));
+        // Otherwise in the division with the most empty slots
+        let mut divisions = self.divisions.clone();
+        divisions.sort_by_key(|d| std::cmp::Reverse(self.free(user, *d)));
+        let best = || {
+            divisions
+                .iter()
+                .find_map(|d| pool.iter().filter(|(_, division)| division == d).find(fits))
+        };
+        let Some(&(player, division)) = wished.or_else(best) else {
+            // Nobody is left to pick. The owner has to add players.
+            self.status = DraftStatus::Paused;
+            return Ok(());
+        };
+        self.choose(user, player, division, 1)
+    }
+
+    /// Takes back the bidding, or else the latest pick.
+    pub fn undo(&mut self) -> Result<()> {
+        if self.status == DraftStatus::Done {
+            return Err(GenericError::Conflict("The draft is over"));
+        }
+        if self.lot.take().is_none() {
+            let last = self
+                .picks
+                .pop()
+                .ok_or(GenericError::Conflict("There is nothing to undo"))?;
+            self.turn = last.turn;
+        }
+        self.settle();
+        Ok(())
+    }
+
+    /// How long the one on the clock, or the bidding, has from the start.
+    pub fn time(&self) -> Option<i64> {
+        if self.lot.is_some() {
+            Some(self.settings.bid_seconds)
+        } else {
+            self.settings.seconds
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use Division::{FPO, MPO};
+
+    fn draft(model: DraftModel, users: i32, slots: i32, divisions: &[Division]) -> Draft {
+        let settings = DraftSettings {
+            model,
+            order_by: OrderBy::Manual,
+            order: vec![],
+            seconds: Some(60),
+            bid_seconds: 10,
+            budget: 10,
+        };
+        let order = (1..=users).collect();
+        Draft::new(settings, order, slots, divisions.to_vec(), 0, &mut rand::thread_rng())
+    }
+
+    fn sequence(mut d: Draft) -> Vec<i32> {
+        let mut order = vec![];
+        while let Some(user) = d.on_clock() {
+            let coming = d.coming(1);
+            order.push(user);
+            d.choose(user, order.len() as i32, MPO, 1).unwrap();
+            assert_eq!(coming.first().copied(), d.on_clock());
+        }
+        assert!(d.status == DraftStatus::Done);
+        order
+    }
+
+    #[test]
+    fn orders() {
+        use DraftModel::*;
+        assert_eq!(sequence(draft(Snake, 3, 3, &[MPO])), [1, 2, 3, 3, 2, 1, 1, 2, 3]);
+        assert_eq!(sequence(draft(Linear, 3, 2, &[MPO])), [1, 2, 3, 1, 2, 3]);
+        assert_eq!(
+            sequence(draft(ThirdRoundReversal, 2, 5, &[MPO])),
+            [1, 2, 2, 1, 2, 1, 1, 2, 2, 1]
+        );
+        assert_eq!(
+            sequence(draft(ThueMorse, 2, 8, &[MPO])),
+            [1, 2, 2, 1, 2, 1, 1, 2, 2, 1, 1, 2, 1, 2, 2, 1]
+        );
+        assert_eq!(
+            sequence(draft(ThueMorse, 3, 4, &[MPO])),
+            [1, 2, 3, 2, 3, 1, 3, 1, 2, 2, 3, 1]
+        );
+        for round in sequence(draft(RandomRounds, 5, 4, &[MPO])).chunks(5) {
+            let mut round = round.to_vec();
+            round.sort();
+            assert_eq!(round, [1, 2, 3, 4, 5]);
+        }
+    }
+
+    #[test]
+    fn refuses() {
+        let mut d = draft(DraftModel::Snake, 2, 1, &[MPO, FPO]);
+        assert!(d.choose(2, 9, MPO, 1).is_err());
+        d.choose(1, 9, MPO, 1).unwrap();
+        assert!(d.choose(2, 9, MPO, 1).is_err());
+        d.choose(2, 8, MPO, 1).unwrap();
+        // The division is full
+        assert!(d.choose(2, 7, MPO, 1).is_err());
+        d.status = DraftStatus::Paused;
+        assert!(d.choose(2, 7, FPO, 1).is_err());
+    }
+
+    #[test]
+    fn undoes() {
+        let mut d = draft(DraftModel::Snake, 2, 2, &[MPO]);
+        assert!(d.undo().is_err());
+        for (user, player) in [(1, 1), (2, 2), (2, 3)] {
+            d.choose(user, player, MPO, 1).unwrap();
+        }
+        d.undo().unwrap();
+        assert_eq!(d.on_clock(), Some(2));
+        assert_eq!(d.picks.len(), 2);
+        d.choose(2, 5, MPO, 1).unwrap();
+        assert_eq!(d.picks[2].slot, 2);
+    }
+
+    #[test]
+    fn time_runs_out() {
+        let pool = [(10, MPO), (11, MPO), (12, FPO), (13, MPO)];
+        let mut d = draft(DraftModel::Snake, 2, 1, &[MPO, FPO]);
+        d.time_up(&[99, 13], &pool).unwrap();
+        assert_eq!((d.picks[0].user, d.picks[0].player), (1, 13));
+        d.time_up(&[13], &pool).unwrap();
+        assert_eq!(d.picks[1].player, 10);
+        // 2 has a man already
+        d.time_up(&[11], &pool).unwrap();
+        assert_eq!(d.picks[2].player, 12);
+        // No woman is left for 1
+        d.time_up(&[], &pool).unwrap();
+        assert!(d.status == DraftStatus::Paused);
+    }
+
+    #[test]
+    fn auction() {
+        let mut d = draft(DraftModel::Auction, 3, 2, &[MPO]);
+        // 10, with one kept for the other slot
+        assert_eq!(d.highest_bid(1), 9);
+        assert!(d.choose(1, 1, MPO, 10).is_err());
+        d.choose(1, 1, MPO, 3).unwrap();
+        assert_eq!(d.on_clock(), None);
+        assert_eq!(d.coming(2), [2, 3]);
+        assert!(d.bid(1, 1, 4).is_err());
+        assert!(d.bid(2, 1, 3).is_err());
+        assert!(d.bid(2, 7, 5).is_err());
+        assert!(d.bid(2, 1, 10).is_err());
+        d.bid(2, 1, 5).unwrap();
+        d.time_up(&[], &[]).unwrap();
+        assert_eq!((d.picks[0].user, d.picks[0].price), (2, Some(5)));
+        assert_eq!(d.money(2), 5);
+        assert_eq!(d.on_clock(), Some(2));
+        // Nobody can bid more than 9
+        d.choose(2, 2, MPO, 1).unwrap();
+        d.bid(3, 2, 9).unwrap();
+        assert!(d.lot.is_none());
+        assert_eq!(d.picks[1].user, 3);
+        d.undo().unwrap();
+        assert_eq!((d.money(3), d.on_clock()), (10, Some(2)));
+        // Goes on until everyone is full
+        let pool: Vec<_> = (20..40).map(|p| (p, MPO)).collect();
+        for _ in 0..20 {
+            if d.status == DraftStatus::Running {
+                d.time_up(&[], &pool).unwrap();
+            }
+        }
+        assert!(d.status == DraftStatus::Done);
+        assert_eq!(d.picks.len(), 6);
+    }
+
+    #[test]
+    fn someone_leaves() {
+        let mut d = draft(DraftModel::Snake, 3, 1, &[MPO]);
+        assert!(d.without(vec![1]));
+        assert!(!d.without(vec![1]));
+        assert_eq!(d.on_clock(), Some(2));
+        assert_eq!(d.coming(9), [3]);
+        d.choose(2, 1, MPO, 1).unwrap();
+        d.choose(3, 2, MPO, 1).unwrap();
+        assert!(d.status == DraftStatus::Done);
+    }
+}

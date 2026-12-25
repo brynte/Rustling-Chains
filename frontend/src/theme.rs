@@ -6,6 +6,8 @@ use egui::Color32;
 pub const ACCENT: Color32 = Color32::from_rgb(255, 148, 0);
 pub const MUTED: Color32 = Color32::from_rgb(169, 156, 137);
 pub const GOOD: Color32 = Color32::from_rgb(60, 130, 76);
+/// Something to do soon.
+pub const WARN: Color32 = Color32::from_rgb(166, 92, 0);
 pub const INFO: Color32 = Color32::from_rgb(48, 98, 150);
 pub const BAD: Color32 = Color32::from_rgb(160, 52, 46);
 pub const ERROR_TEXT: Color32 = Color32::from_rgb(255, 138, 128);

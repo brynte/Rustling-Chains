@@ -1,26 +1,35 @@
 //! The start page: the user's tournaments, invitations and a new tournament.
 
-use crate::api::{Load, Submit};
+use crate::api::{Api, Load, Submit};
 use crate::create_dialog::{CreateDialog, Outcome};
 use crate::route::Route;
+use crate::status;
 use crate::theme;
-use crate::types::{InvitationStatus, Tournament};
+use crate::types::{ExchangeWindow, InvitationStatus, Tournament, TournamentStatus};
 use crate::widgets::{self, Cx};
 use egui::{RichText, Ui};
 
 pub struct TournamentsPage {
     list: Load<Vec<Tournament>>,
+    status: Load<Vec<TournamentStatus>>,
     show_declined: bool,
     create: Option<CreateDialog>,
     answer: Submit,
 }
 
 const LIST: &str = "/my-tournaments";
+const STATUS: &str = "/me/status";
 
 impl TournamentsPage {
+    /// Something has happened to a trading window.
+    pub fn refresh(&mut self, api: &Api) {
+        self.status.reload(api.get(STATUS));
+    }
+
     pub fn new(cx: &Cx) -> Self {
         Self {
             list: Load::new(cx.api.get(LIST)),
+            status: Load::new(cx.api.get(STATUS)),
             show_declined: false,
             create: None,
             answer: Submit::default(),
@@ -29,8 +38,10 @@ impl TournamentsPage {
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
         self.list.poll(cx.api);
+        self.status.poll(cx.api);
         if self.answer.poll(cx.api) {
             self.list.reload(cx.api.get(LIST));
+            self.status.reload(cx.api.get(STATUS));
         }
 
         ui.horizontal_wrapped(|ui| {
@@ -40,10 +51,31 @@ impl TournamentsPage {
             }
             if ui.button("Refresh").clicked() {
                 self.list.reload(cx.api.get(LIST));
+                self.status.reload(cx.api.get(STATUS));
             }
         });
         if let Some(e) = &self.answer.error {
             widgets::error(ui, e);
+        }
+
+        let statuses: &[TournamentStatus] = self.status.ok().map_or(&[], |s| s.as_slice());
+        for s in statuses {
+            if status::draft(ui, s, Some(&full_name(statuses, s))) {
+                *cx.go = Some(Route::Draft(s.tournament_id));
+            }
+            // Only where something can or must soon be done; the rest is in the list.
+            let soon = s
+                .next
+                .as_ref()
+                .is_some_and(|n| n.starts_at - chrono::Utc::now() < chrono::Duration::days(7));
+            if (soon || s.window == ExchangeWindow::AllowedToExchange)
+                && status::warning(ui, s, Some(&full_name(statuses, s)), true)
+            {
+                *cx.go = Some(Route::Picks {
+                    tournament: s.tournament_id,
+                    user: cx.me,
+                });
+            }
         }
 
         let show_declined = &mut self.show_declined;
@@ -62,8 +94,20 @@ impl TournamentsPage {
             for t in with(Accepted) {
                 let owner =
                     (t.owner_id == cx.me).then(|| RichText::new("Owner").small().color(theme::ACCENT));
-                if widgets::row(ui, &t.name, "", owner).clicked() {
+                let of = |id: i32| statuses.iter().find(|s| s.tournament_id == id);
+                let under = of(t.id).map_or(String::new(), status::summary);
+                if widgets::row(ui, &t.name, &under, owner).clicked() {
                     *cx.go = Some(Route::Tournament(t.id));
+                }
+                for sub in statuses.iter().filter(|s| s.parent_id == Some(t.id)) {
+                    ui.horizontal(|ui| {
+                        ui.add_space(20.0);
+                        ui.vertical(|ui| {
+                            if widgets::row(ui, &sub.name, &status::summary(sub), None).clicked() {
+                                *cx.go = Some(Route::Tournament(sub.tournament_id));
+                            }
+                        });
+                    });
                 }
             }
             if with(Pending).chain(with(Accepted)).next().is_none() {
@@ -81,6 +125,10 @@ impl TournamentsPage {
                 }
             }
         });
+        if self.status.ok().is_some_and(|s| !s.is_empty()) {
+            // For the countdowns.
+            ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+        }
         self.create_dialog(ui.ctx(), cx);
     }
 
@@ -92,9 +140,18 @@ impl TournamentsPage {
             Outcome::Created => {
                 cx.toasts.add(ctx, "Tournament created");
                 self.list.reload(cx.api.get(LIST));
+                self.status.reload(cx.api.get(STATUS));
             }
         }
         self.create = None;
+    }
+}
+
+/// With the main tournament's name before a part's.
+fn full_name(all: &[TournamentStatus], s: &TournamentStatus) -> String {
+    match all.iter().find(|m| Some(m.tournament_id) == s.parent_id) {
+        Some(main) => format!("{} – {}", main.name, s.name),
+        None => s.name.clone(),
     }
 }
 
