@@ -4,6 +4,7 @@ use crate::account::{AccountPage, EmailForm};
 use crate::admin::AdminPage;
 use crate::admin_tournament::AdminTournamentPage;
 use crate::api::{Api, Load, Submit};
+use crate::background::Background;
 use crate::draft_page::DraftPage;
 use crate::login_form::{self, Mode, Sent};
 use crate::notifications::{NotificationsPage, INBOX};
@@ -53,6 +54,7 @@ pub struct App {
     route: Route,
     page: Option<Page>,
     toasts: Toasts,
+    background: Background,
     /// None while nobody is logged in.
     inbox: Option<Load<Inbox>>,
     inbox_fetched: f64,
@@ -77,6 +79,7 @@ impl App {
             route: Route::parse(&current_hash()),
             page: None,
             toasts: Toasts::default(),
+            background: Background::default(),
             inbox: None,
             inbox_fetched: 0.0,
             announced: None,
@@ -282,6 +285,9 @@ impl eframe::App for App {
         }
         let Some(me) = self.logged_in(ui) else {
             self.inbox = None;
+            if matches!(self.session, Session::LoggedOut) {
+                self.background = Background::default();
+            }
             return;
         };
         self.poll_inbox(ui.ctx());
@@ -296,7 +302,16 @@ impl eframe::App for App {
 
         let mut go = None;
         let mut ask = None;
+        if let Some(work) = self.background.poll(&self.api) {
+            self.toasts.add(ui.ctx(), format!("{} is added", work.name));
+            match &mut self.page {
+                Some(Page::Tournament(p)) => p.competition_added(&self.api),
+                Some(Page::AdminTournament(p)) => p.reload(&self.api),
+                _ => {}
+            }
+        }
         self.top_bar(ui, &me, &mut go);
+        let strip = self.background.show(ui, &self.api);
         let mut cx = Cx {
             api: &self.api,
             me: me.id,
@@ -304,6 +319,7 @@ impl eframe::App for App {
             ask: &mut ask,
             go: &mut go,
             toasts: &mut self.toasts,
+            background: &mut self.background,
         };
         let route = self.route;
         let email = &mut self.email;
@@ -364,7 +380,7 @@ impl eframe::App for App {
                     });
                 });
         });
-        self.toasts.show(ui.ctx());
+        self.toasts.show(ui.ctx(), strip);
         match ask {
             Some(Ask::LogOut) if !self.logout.busy() => {
                 self.logout.start(self.api.post("/logout", None::<&()>));

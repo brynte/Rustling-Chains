@@ -307,7 +307,7 @@ impl Dialog {
     }
 
     /// Draws the fields. Returns another dialog that a button leads to.
-    fn fields(&mut self, ui: &mut Ui, me: i32, all: &Overview) -> Option<Self> {
+    fn fields(&mut self, ui: &mut Ui, me: i32, all: &Overview, coming: &[i32]) -> Option<Self> {
         let wide = f32::INFINITY;
         let mut next = None;
         match self {
@@ -458,7 +458,7 @@ impl Dialog {
                 }
             }
             Self::AddCompetition { added, picker, .. } => {
-                picker.show(ui, added);
+                picker.show(ui, &[added.as_slice(), coming].concat());
                 widgets::muted(ui, "If the competition is already on the site it keeps its tier.");
             }
             Self::Competition {
@@ -581,8 +581,18 @@ impl Editor {
             cx.toasts.add(ctx, "Saved");
             return change;
         }
-        if let Dialog::AddCompetition { picker, .. } = dialog {
+        let mut coming: Vec<i32> = Vec::new();
+        if let Dialog::AddCompetition {
+            picker, tournament, ..
+        } = dialog
+        {
             picker.poll(ctx, cx.api);
+            coming = cx
+                .background
+                .of(*tournament)
+                .filter_map(|w| w.event)
+                .map(|e| e as i32)
+                .collect();
         }
         let title = dialog.title().to_owned();
         let change = dialog.change();
@@ -593,12 +603,27 @@ impl Editor {
             _ => "Save",
         };
         let ((next, (send, cancel)), close) = widgets::dialog(ctx, &title, |ui| {
-            let next = ui.add_enabled_ui(!busy, |ui| dialog.fields(ui, cx.me, all)).inner;
+            let next = ui
+                .add_enabled_ui(!busy, |ui| dialog.fields(ui, cx.me, all, &coming))
+                .inner;
             if let Some(e) = &self.submit.error {
                 widgets::error(ui, e);
             }
             (next, widgets::dialog_buttons(ui, button, change.is_some(), busy))
         });
+        if let (
+            true,
+            Dialog::AddCompetition {
+                tournament, picker, ..
+            },
+        ) = (send, &*dialog)
+        {
+            if let Some(work) = picker.work(*tournament) {
+                cx.background.add(cx.api, work);
+                self.dialog = None;
+            }
+            return None;
+        }
         // Built again: the fields may have changed in this very frame.
         if let (true, Some(change)) = (send, dialog.change()) {
             self.submit.start(change.send(cx.api));

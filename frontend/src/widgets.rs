@@ -1,6 +1,7 @@
 //! Pieces shared by the pages.
 
 use crate::api::{Api, Load};
+use crate::background::Background;
 use crate::route::Route;
 use crate::theme;
 use crate::types::Me;
@@ -24,6 +25,7 @@ pub struct Cx<'a> {
     pub ask: &'a mut Option<Ask>,
     pub go: &'a mut Option<Route>,
     pub toasts: &'a mut Toasts,
+    pub background: &'a mut Background,
 }
 
 /// Short messages at the bottom that go away by themselves.
@@ -35,7 +37,8 @@ impl Toasts {
         self.0.push((text.into(), ctx.input(|i| i.time) + 4.0));
     }
 
-    pub fn show(&mut self, ctx: &egui::Context) {
+    /// `above` is how much there is at the bottom to keep clear of.
+    pub fn show(&mut self, ctx: &egui::Context, above: f32) {
         let now = ctx.input(|i| i.time);
         self.0.retain(|(_, until)| *until > now);
         if self.0.is_empty() {
@@ -44,7 +47,7 @@ impl Toasts {
         egui::Area::new(egui::Id::new("toasts"))
             .order(egui::Order::Foreground)
             .interactable(false)
-            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0])
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0 - above])
             .show(ctx, |ui| {
                 for (text, _) in &self.0 {
                     egui::Frame::new()

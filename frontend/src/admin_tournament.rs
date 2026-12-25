@@ -2,7 +2,7 @@
 
 use crate::admin::{describe, OVERVIEW};
 use crate::admin_dialog::{Change, Dialog, Editor};
-use crate::api::Load;
+use crate::api::{Api, Load};
 use crate::event_picker::EventPicker;
 use crate::route::Route;
 use crate::theme;
@@ -103,9 +103,13 @@ impl AdminTournamentPage {
                 *cx.go = Some(Route::Admin);
                 return;
             }
-            self.overview.reload(cx.api.get(OVERVIEW));
-            self.details.reload(cx.api.get(&path(self.id)));
+            self.reload(cx.api);
         }
+    }
+
+    pub fn reload(&mut self, api: &Api) {
+        self.overview.reload(api.get(OVERVIEW));
+        self.details.reload(api.get(&path(self.id)));
     }
 }
 

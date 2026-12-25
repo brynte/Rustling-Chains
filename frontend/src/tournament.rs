@@ -50,6 +50,12 @@ impl TournamentPage {
         self.all.reload(api.get("/me/status"));
     }
 
+    pub fn competition_added(&mut self, api: &Api) {
+        self.competitions
+            .reload(api.get(&format!("/fantasy-tournament/{}/competitions", self.id)));
+        self.refresh(api);
+    }
+
     pub fn new(cx: &Cx, id: i32) -> Self {
         let api = cx.api;
         Self {
@@ -205,11 +211,16 @@ impl TournamentPage {
                 for c in list {
                     let mut under = format!("{} · {}", c.start_date, c.level.label());
                     let waiting = is_placeholder(c.competition_id);
-                    if waiting {
+                    let connecting = cx.background.of(id).any(|w| w.replaces == Some(c.competition_id));
+                    if connecting {
+                        under += " · Being connected…";
+                    } else if waiting {
                         under += " · Placeholder";
                     }
                     let clicked = widgets::row(ui, &c.name, &under, None).clicked();
-                    if clicked && waiting && owner {
+                    if clicked && connecting {
+                        // Its competition is on its way
+                    } else if clicked && waiting && owner {
                         connect = Some(EventPicker::connect(
                             c.competition_id,
                             &c.name,
@@ -344,20 +355,25 @@ impl TournamentPage {
             return;
         };
         if submit.poll(cx.api) {
-            cx.toasts.add(ctx, "Saved");
-            self.competitions.reload(
-                cx.api
-                    .get(&format!("/fantasy-tournament/{}/competitions", self.id)),
-            );
-            self.status.reload(cx.api.get(&status_path(self.id)));
+            cx.toasts.add(ctx, "Placeholder removed");
             self.add = None;
+            self.competition_added(cx.api);
             return;
         }
         picker.poll(ctx, cx.api);
         let added: Vec<i32> = self
             .competitions
             .ok()
-            .map_or(Vec::new(), |list| list.iter().map(|c| c.competition_id).collect());
+            .map_or(&[][..], |list| list.as_slice())
+            .iter()
+            .map(|c| c.competition_id)
+            // Those on their way as well
+            .chain(
+                cx.background
+                    .of(self.id)
+                    .filter_map(|w| w.event.map(|e| e as i32)),
+            )
+            .collect();
         let ((remove, (send, cancel)), close) = widgets::dialog(ctx, picker.title(), |ui| {
             ui.add_enabled_ui(!submit.busy(), |ui| picker.show(ui, &added));
             let remove = picker.placeholder().is_some_and(|_| {
@@ -365,9 +381,6 @@ impl TournamentPage {
                 ui.add_enabled(!submit.busy(), egui::Button::new("Remove placeholder"))
                     .clicked()
             });
-            if submit.busy() {
-                widgets::muted(ui, "Working. PDGA can take a while to answer…");
-            }
             if let Some(e) = &submit.error {
                 widgets::error(ui, e);
             }
@@ -382,8 +395,9 @@ impl TournamentPage {
                 cx.api
                     .delete(&format!("/fantasy-tournament/{}/placeholder/{id}", self.id)),
             );
-        } else if let (true, Some((path, body))) = (send, picker.request(self.id)) {
-            submit.start(cx.api.post(&path, Some(&body)));
+        } else if let (true, Some(work)) = (send, picker.work(self.id)) {
+            cx.background.add(cx.api, work);
+            self.add = None;
         } else if (cancel || close) && !submit.busy() {
             self.add = None;
         }

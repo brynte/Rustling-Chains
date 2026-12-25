@@ -8,6 +8,7 @@ mod admin_dialog;
 mod admin_tournament;
 mod api;
 mod app;
+mod background;
 mod create_dialog;
 mod draft_page;
 mod draft_setup;

@@ -2,6 +2,7 @@
 //! placeholder for one that is not there yet.
 
 use crate::api::{Api, Load};
+use crate::background::Work;
 use crate::types::{Calendar, Level, UpcomingEvent};
 use crate::widgets;
 use chrono::NaiveDate;
@@ -10,6 +11,9 @@ use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
 const LIST: &str = "/upcoming-events";
+
+/// How many hits of a search are shown.
+const HITS: usize = 30;
 
 /// Countries as PDGA spells them. A country missing here can still be chosen
 /// by itself.
@@ -175,6 +179,8 @@ struct Connect {
 #[derive(Default)]
 pub struct EventPicker {
     connect: Option<Connect>,
+    /// Finds events in all tiers.
+    search: String,
     level: Option<Level>,
     area: Area,
     /// A state or province in the chosen country.
@@ -263,11 +269,45 @@ impl EventPicker {
         Some((path, json!({"competition_id": competition_id, "level": level})))
     }
 
+    /// The request, for the background, or None while something is missing.
+    pub fn work(&self, tournament: i32) -> Option<Work> {
+        let (path, body) = self.request(tournament)?;
+        let event = body["competition_id"].as_u64().map(|id| id as u32);
+        let calendar = self.calendar.as_ref().and_then(|c| c.ok());
+        let known = calendar.and_then(|c| c.events.iter().find(|e| Some(e.id) == event));
+        let name = match (known, event, &self.source) {
+            (Some(e), ..) => e.name.clone(),
+            (_, Some(id), _) => format!("Event {id}"),
+            (_, _, Source::Placeholder { name, .. }) => name.trim().to_owned(),
+            _ => return None,
+        };
+        Some(Work {
+            tournament,
+            name,
+            event,
+            replaces: self.placeholder(),
+            path,
+            body,
+        })
+    }
+
     /// `added` are the competitions that the tournament already has.
     pub fn show(&mut self, ui: &mut Ui, added: &[i32]) {
         if let Some(c) = &self.connect {
             ui.label(&c.about);
             widgets::muted(ui, "Choose the PDGA event that takes its place.");
+        }
+        if matches!(self.source, Source::List) {
+            ui.label("Search");
+            ui.add(
+                widgets::field(&mut self.search)
+                    .hint_text("Name, place or PDGA number")
+                    .desired_width(f32::INFINITY),
+            );
+            if !self.search.trim().is_empty() {
+                self.hits(ui, added);
+                return;
+            }
         }
         ui.label("Tier");
         let before = self.level;
@@ -281,7 +321,7 @@ impl EventPicker {
             self.region = None;
         }
         let Some(level) = self.level else {
-            widgets::muted(ui, "Choose a tier to see its upcoming events.");
+            widgets::muted(ui, "Search, or choose a tier to see its upcoming events.");
             return;
         };
         match &mut self.source {
@@ -344,6 +384,89 @@ impl EventPicker {
             };
         }
     }
+}
+
+impl EventPicker {
+    /// What the search finds, whatever the filters say. A choice fills them in.
+    fn hits(&mut self, ui: &mut Ui, added: &[i32]) {
+        // Nothing that is out of sight must be added by mistake.
+        self.event = None;
+        let Some(calendar) = &self.calendar else { return };
+        let words: Vec<String> = self.search.split_whitespace().map(plain).collect();
+        let mut chosen = None;
+        widgets::loaded(ui, calendar, |ui, c| {
+            let hits: Vec<_> = c.events.iter().filter(|e| matches(e, &words)).collect();
+            if c.fetching {
+                ui.horizontal(|ui| {
+                    ui.spinner();
+                    widgets::muted(ui, "Still fetching events from PDGA…");
+                });
+            }
+            match hits.len() {
+                0 => widgets::muted(ui, "None of PDGA's upcoming events match."),
+                1 => widgets::muted(ui, "1 event"),
+                n if n > HITS => {
+                    widgets::muted(ui, &format!("{n} events. The first {HITS} are shown."));
+                }
+                n => widgets::muted(ui, &format!("{n} events")),
+            }
+            egui::ScrollArea::vertical()
+                .id_salt("hits")
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for e in hits.into_iter().take(HITS) {
+                        let there = added.contains(&(e.id as i32));
+                        let about = if there { "Already added" } else { e.level.label() };
+                        let text = format!("{}\n{about} · {} · {}", e.name, e.dates, e.place());
+                        let row = egui::Button::new(text)
+                            .wrap()
+                            .min_size(egui::vec2(ui.available_width() - 10.0, 0.0));
+                        if ui.add_enabled(!there, row).clicked() {
+                            chosen = Some((e.id, e.level));
+                        }
+                    }
+                });
+        });
+        if let Some((id, level)) = chosen {
+            self.search.clear();
+            self.event = Some(id);
+            self.level = Some(level);
+            self.area = Area::default();
+            self.region = None;
+            self.month = None;
+        }
+    }
+}
+
+/// Lower case and without accents, since PDGA writes both "Järva" and "Jarva".
+fn plain(text: &str) -> String {
+    text.to_lowercase()
+        .chars()
+        .map(|c| match c {
+            'å' | 'ä' | 'á' | 'à' | 'â' | 'ã' | 'æ' => 'a',
+            'ö' | 'ø' | 'ó' | 'ò' | 'ô' | 'õ' => 'o',
+            'é' | 'è' | 'ê' | 'ë' | 'ě' => 'e',
+            'í' | 'ì' | 'î' | 'ï' => 'i',
+            'ü' | 'ú' | 'ù' | 'û' | 'ů' => 'u',
+            'ý' => 'y',
+            'č' | 'ç' | 'ć' => 'c',
+            'š' | 'ś' => 's',
+            'ž' | 'ź' | 'ż' => 'z',
+            'ř' => 'r',
+            'ñ' | 'ń' | 'ň' => 'n',
+            'ł' => 'l',
+            c => c,
+        })
+        .collect()
+}
+
+/// Whether all the words are in the name or place, or start the number.
+fn matches(event: &UpcomingEvent, words: &[String]) -> bool {
+    let text = plain(&format!("{} {}", event.name, event.place()));
+    let id = event.id.to_string();
+    words
+        .iter()
+        .all(|w| text.contains(w.as_str()) || id.starts_with(w.as_str()))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -530,6 +653,29 @@ mod tests {
     }
 
     #[test]
+    fn searches() {
+        let event = UpcomingEvent {
+            id: 98765,
+            name: "Järva Open".into(),
+            level: Level::BTier,
+            dates: "June 4 - 6, 2027".into(),
+            city: "Stockholm".into(),
+            region: None,
+            country: "Sweden".into(),
+        };
+        let finds = |search: &str| {
+            let words: Vec<String> = search.split_whitespace().map(plain).collect();
+            matches(&event, &words)
+        };
+        for hit in ["jarva", "JÄRVA", "open järva", "sweden järva", "stockh", "987"] {
+            assert!(finds(hit), "{hit}");
+        }
+        for miss in ["järva norway", "765", "jarvi"] {
+            assert!(!finds(miss), "{miss}");
+        }
+    }
+
+    #[test]
     fn requests() {
         let mut p = EventPicker {
             event: Some(5),
@@ -545,6 +691,8 @@ mod tests {
         assert!(p.request(1).is_none());
         p.source = Source::Number(" 78 ".into());
         assert_eq!(p.request(1).unwrap().1["competition_id"], 78);
+        let work = p.work(1).unwrap();
+        assert_eq!((work.name.as_str(), work.event), ("Event 78", Some(78)));
     }
 
     #[test]
@@ -564,6 +712,8 @@ mod tests {
         };
         let (path, body) = p.request(1).unwrap();
         assert_eq!(path, "/fantasy-tournament/1/placeholder");
+        let work = p.work(1).unwrap();
+        assert_eq!((work.name.as_str(), work.event), ("Ale Open", None));
         assert_eq!(
             body,
             json!({"name": "Ale Open", "level": "Elite", "start_date": "2027-07-02"})
@@ -573,6 +723,7 @@ mod tests {
         p.event = Some(9);
         let (path, body) = p.request(1).unwrap();
         assert_eq!(path, "/fantasy-tournament/1/placeholder/-3/connect");
+        assert_eq!(p.work(1).unwrap().replaces, Some(-3));
         assert_eq!(body, json!({"competition_id": 9, "level": "Elite"}));
     }
 }
