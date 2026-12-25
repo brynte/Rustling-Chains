@@ -3,11 +3,13 @@
 use crate::api::Submit;
 use crate::draft_plan::StartTime;
 use crate::types::{
-    Division, DraftModel, DraftPageData, DraftSettings, OrderBy, Participant, PoolPlayer, Roster, StartDraft,
+    division_names, Division, DraftModel, DraftPageData, DraftSettings, OrderBy, Participant, PoolPlayer,
+    Roster, StartDraft,
 };
 use crate::widgets::{self, Cx};
 use chrono::{DateTime, Utc};
 use egui::Ui;
+use std::collections::HashSet;
 
 pub const PICK_TIMES: [(Option<i64>, &str); 9] = [
     (Some(30), "30 seconds"),
@@ -235,8 +237,7 @@ impl Setup {
             participants.len()
         ));
         for r in rosters {
-            let divisions: Vec<&str> = r.divisions.iter().map(|d| d.label()).collect();
-            let several = divisions.len() > 1;
+            let several = r.divisions.len() > 1;
             let each = if several && !r.shared { " each" } else { "" };
             let s_ = if r.slots == 1 { "" } else { "s" };
             let end = if several && r.shared {
@@ -250,7 +251,7 @@ impl Setup {
                     "{}: {} player{s_}{each} in {}{end}",
                     r.name,
                     r.slots,
-                    divisions.join(" and ")
+                    division_names(&r.divisions)
                 ),
             );
         }
@@ -258,24 +259,32 @@ impl Setup {
             widgets::error(ui, "A draft needs at least two participants.");
         }
         let mut enough = pool.is_some();
-        let sets = [&Division::ALL[..1], &Division::ALL[1..], &Division::ALL[..]];
+        let mut used: Vec<Division> = rosters.iter().flat_map(|r| r.divisions.clone()).collect();
+        used.sort_unstable();
+        used.dedup();
+        let mut sets: Vec<&[Division]> = used.iter().map(std::slice::from_ref).collect();
+        for r in rosters.iter().filter(|r| r.shared) {
+            sets.extend([&r.divisions[..], &used[..]]);
+        }
+        let mut seen = Vec::new();
+        sets.retain(|s| {
+            let new = !seen.contains(s);
+            seen.push(*s);
+            new
+        });
         for divisions in sets {
-            let used = |d: &Division| rosters.iter().any(|r| r.divisions.contains(d));
-            if !divisions.iter().all(used) || (divisions.len() > 1 && !rosters.iter().any(|r| r.shared)) {
-                continue;
-            }
             let needs = rosters.iter().map(|r| r.needs(divisions));
             let each: usize = if self.settings.share_players {
                 needs.max().unwrap_or(0)
             } else {
                 needs.sum()
             };
-            let there_are: usize = divisions.iter().map(|d| count(pool, *d)).sum();
+            let there_are = count(pool, divisions);
             let needed = participants.len() * each;
-            let name = if divisions.len() > 1 {
-                "In all"
+            let name = if divisions.len() > 1 && divisions.len() == used.len() {
+                "In all".to_owned()
             } else {
-                divisions[0].label()
+                division_names(divisions)
             };
             let text = format!("{name}: {there_are} players to choose from");
             if there_are < needed && pool.is_some() {
@@ -356,6 +365,11 @@ impl Setup {
     }
 }
 
-fn count(pool: Option<&[PoolPlayer]>, division: Division) -> usize {
-    pool.map_or(0, |p| p.iter().filter(|p| p.division == division).count())
+/// Somebody who is in two divisions can only be picked once.
+fn count(pool: Option<&[PoolPlayer]>, divisions: &[Division]) -> usize {
+    let within = pool
+        .unwrap_or_default()
+        .iter()
+        .filter(|p| divisions.contains(&p.division));
+    within.map(|p| p.pdga_number).collect::<HashSet<_>>().len()
 }

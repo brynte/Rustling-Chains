@@ -7,7 +7,6 @@ use rocket_okapi::okapi::schemars::JsonSchema;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::ConnectionTrait;
 use std::fmt::Debug;
-use strum_macros::EnumIter;
 
 use entity::*;
 pub use pdga::{CompetitionInfo, RoundInformation};
@@ -119,22 +118,23 @@ impl Competition {
         tournament_id: i32,
         past: bool,
     ) -> Result<Vec<Self>, GenericError> {
-        Ok(super::get_competitions_in_fantasy_tournament(db, tournament_id, past)
-            .await?
-            .into_iter()
-            .sorted_by(|a, b| a.start_date.cmp(&b.start_date))
-            .map(|c| Self {
-                level: c.level.into(),
-                name: c.name,
-                competition_id: c.id,
-                start_date: c.start_date,
-                end_date: c.end_date,
-            })
-            .collect())
+        Ok(
+            super::get_competitions_in_fantasy_tournament(db, tournament_id, past)
+                .await?
+                .into_iter()
+                .sorted_by(|a, b| a.start_date.cmp(&b.start_date))
+                .map(|c| Self {
+                    level: c.level.into(),
+                    name: c.name,
+                    competition_id: c.id,
+                    start_date: c.start_date,
+                    end_date: c.end_date,
+                })
+                .collect(),
+        )
     }
 }
 
-pub(crate) use player_trading::division_in;
 pub use player_trading::{FantasyPick, FantasyPicks, PlayerTradesLog};
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
@@ -190,16 +190,7 @@ pub struct LoginInput {
     pub password: String,
 }
 
-#[derive(
-    Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, FromFormField, EnumIter, Default, Copy,
-)]
-pub enum Division {
-    MPO,
-    FPO,
-    #[default]
-    #[serde(other)]
-    Unknown,
-}
+pub use crate::divisions::Division;
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]
 pub struct FantasyTournamentDivs {

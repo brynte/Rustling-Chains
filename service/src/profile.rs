@@ -2,6 +2,7 @@
 
 use crate::admin::db_error;
 use crate::deals::{named, owner_of, player_names, user_names, Named};
+use crate::divisions;
 use crate::dto::{CompetitionLevel, Division};
 use crate::error::GenericError;
 use crate::holes::HoleCounts;
@@ -10,7 +11,7 @@ use chrono::NaiveDate;
 use entity::user_competition_score_in_fantasy_tournament as user_score;
 use entity::{competition, hole_result, known_player, player, player_round_score};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
-use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter};
+use sea_orm::{ColumnTrait, ConnectionTrait, EntityTrait, QueryFilter, QueryOrder};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -58,8 +59,15 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: i3
     {
         return Err(GenericError::Conflict("No such player"));
     }
-    let known = known_player::Entity::find_by_id(pdga_number)
-        .one(db)
+    // As they were picked, or else would be
+    let division = divisions::for_player(db, pdga_number, tournament_id)
+        .await
+        .ok()
+        .and_then(|d| d.first().copied());
+    let known = known_player::Entity::find()
+        .filter(known_player::Column::PdgaNumber.eq(pdga_number))
+        .order_by_desc(known_player::Column::UpdatedAt)
+        .all(db)
         .await
         .map_err(db_error)?;
     let owner = owner_of(db, tournament_id, pdga_number).await?;
@@ -122,13 +130,13 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: i3
     let next = registration::for_next(db, tournament_id).await?;
     Ok(Profile {
         player: named(&player_names(db, [pdga_number]).await?, pdga_number),
-        division: known.as_ref().map(|k| k.division.clone().into()),
-        rating: known.and_then(|k| k.rating),
+        division: division.or_else(|| known.first().map(|k| k.division.clone().into())),
+        rating: known.iter().find_map(|k| k.rating),
         owner: owner.map(|o| named(&users, o)),
         plays_next: next
             .as_ref()
             .filter(|n| n.known)
-            .map(|n| n.players.contains(&pdga_number)),
+            .map(|n| division.is_some_and(|d| n.has(pdga_number, d))),
         next: next.map(|n| n.competition),
         results,
     })

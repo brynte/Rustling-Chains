@@ -92,20 +92,31 @@ impl Roster {
     }
 }
 
-/// Whether there are players for everyone, given how many men and women there are.
-pub fn enough(rosters: &[&Roster], participants: usize, share: bool, mpo: usize, fpo: usize) -> bool {
-    use Division::{FPO, MPO};
-    [(&[MPO][..], mpo), (&[FPO][..], fpo), (&[MPO, FPO][..], mpo + fpo)]
+/// Whether there are players for everyone: in each division, for each roster and
+/// in all. `count` tells how many there are in some divisions together.
+pub fn enough(
+    rosters: &[&Roster],
+    participants: usize,
+    share: bool,
+    count: impl Fn(&[Division]) -> usize,
+) -> bool {
+    let mut all: Vec<Division> = rosters.iter().flat_map(|r| r.divisions.clone()).collect();
+    all.sort_unstable();
+    all.dedup();
+    let mut groups = all
         .iter()
-        .all(|(divisions, there_are)| {
-            let needs = rosters.iter().map(|r| r.needs(divisions));
-            let each: usize = if share {
-                needs.max().unwrap_or(0)
-            } else {
-                needs.sum()
-            };
-            participants * each <= *there_are
-        })
+        .map(std::slice::from_ref)
+        .chain(rosters.iter().map(|r| &r.divisions[..]))
+        .chain([&all[..]]);
+    groups.all(|divisions| {
+        let needs = rosters.iter().map(|r| r.needs(divisions));
+        let each: usize = if share {
+            needs.max().unwrap_or(0)
+        } else {
+            needs.sum()
+        };
+        participants * each <= count(divisions)
+    })
 }
 
 impl DraftSettings {
@@ -918,13 +929,21 @@ mod tests {
             divisions: vec![MPO, FPO],
         };
         let (own, common) = (roster(2, false), roster(4, true));
-        assert!(enough(&[&own], 2, false, 4, 4));
-        assert!(!enough(&[&own], 2, false, 5, 3));
+        let count = |mpo, fpo| {
+            move |divisions: &[Division]| {
+                divisions
+                    .iter()
+                    .map(|d| if *d == MPO { mpo } else { fpo })
+                    .sum::<usize>()
+            }
+        };
+        assert!(enough(&[&own], 2, false, count(4, 4)));
+        assert!(!enough(&[&own], 2, false, count(5, 3)));
         // Then it does not matter which they are
-        assert!(enough(&[&common], 2, false, 8, 0));
-        assert!(!enough(&[&common], 2, false, 4, 3));
-        assert!(!enough(&[&own, &common], 2, false, 8, 7));
-        assert!(enough(&[&own, &common], 2, false, 12, 4));
-        assert!(enough(&[&own, &common], 2, true, 4, 4));
+        assert!(enough(&[&common], 2, false, count(8, 0)));
+        assert!(!enough(&[&common], 2, false, count(4, 3)));
+        assert!(!enough(&[&own, &common], 2, false, count(8, 7)));
+        assert!(enough(&[&own, &common], 2, false, count(12, 4)));
+        assert!(enough(&[&own, &common], 2, true, count(4, 4)));
     }
 }

@@ -107,18 +107,28 @@ pub struct Registered {
     pub competition: String,
     /// False when PDGA has no list yet.
     pub known: bool,
-    pub players: Vec<i32>,
+    pub players: Vec<InDivision>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+pub struct InDivision {
+    pub pdga_number: i32,
+    pub division: Division,
 }
 
 impl Registered {
-    /// None when it is not known.
-    pub fn plays(&self, player: i32) -> Option<bool> {
-        self.known.then(|| self.players.contains(&player))
+    /// In the division that the player was picked in. None when it is not known.
+    pub fn plays(&self, player: i32, division: Option<Division>) -> Option<bool> {
+        self.known.then(|| {
+            self.players
+                .iter()
+                .any(|p| p.pdga_number == player && division.is_none_or(|d| d == p.division))
+        })
     }
 
     /// For the line under a player's name.
-    pub fn mark(&self, player: i32) -> &'static str {
-        match self.plays(player) {
+    pub fn mark(&self, player: i32, division: Option<Division>) -> &'static str {
+        match self.plays(player, division) {
             Some(true) => " · Plays next",
             Some(false) => " · ⚠ Not registered",
             None => "",
@@ -354,10 +364,15 @@ mod tests {
         let mut r = Registered {
             competition: "Open".into(),
             known: true,
-            players: vec![7],
+            players: vec![InDivision {
+                pdga_number: 7,
+                division: Division::Mp40,
+            }],
         };
-        assert_eq!((r.plays(7), r.plays(8)), (Some(true), Some(false)));
+        assert_eq!((r.plays(7, None), r.plays(8, None)), (Some(true), Some(false)));
+        assert_eq!(r.plays(7, Some(Division::Mp40)), Some(true));
+        assert_eq!(r.plays(7, Some(Division::Mpo)), Some(false));
         r.known = false;
-        assert_eq!((r.plays(7), r.mark(8)), (None, ""));
+        assert_eq!((r.plays(7, None), r.mark(8, None)), (None, ""));
     }
 }

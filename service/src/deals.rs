@@ -1,7 +1,8 @@
 //! What bids and trades have in common: who has which player, and moving them.
 
 use crate::admin::db_error;
-use crate::dto::{division_in, Division, FantasyPick};
+use crate::divisions::for_player;
+use crate::dto::{Division, FantasyPick};
 use crate::error::GenericError;
 use crate::exchange_windows::any_competitions_running;
 use crate::status::members;
@@ -110,9 +111,11 @@ pub(crate) async fn slot_for(
     player: i32,
     drops: Option<i32>,
 ) -> Result<(i32, Division)> {
-    let division = division_in(db, player, t.id).await?;
+    let can_be = for_player(db, player, t.id).await?;
     let picks = picks_of(db, t.id, user).await?;
-    let same = |p: &&fantasy_pick::Model| t.shared_slots || Division::from(p.division.clone()) == division;
+    let same = |p: &fantasy_pick::Model, division: Division| {
+        t.shared_slots || Division::from(p.division.clone()) == division
+    };
     if let Some(drops) = drops {
         let pick = picks
             .iter()
@@ -120,17 +123,22 @@ pub(crate) async fn slot_for(
             .ok_or(GenericError::Conflict(
                 "The player to drop is no longer in the roster",
             ))?;
-        if !same(&pick) {
-            return Err(GenericError::Conflict(
+        return can_be
+            .into_iter()
+            .find(|d| same(pick, *d))
+            .map(|d| (pick.pick_number, d))
+            .ok_or(GenericError::Conflict(
                 "The player to drop must be in the same division",
             ));
-        }
-        return Ok((pick.pick_number, division));
     }
-    let taken: Vec<i32> = picks.iter().filter(same).map(|p| p.pick_number).collect();
-    (1..=t.max_picks_per_user)
-        .find(|slot| !taken.contains(slot))
-        .map(|slot| (slot, division))
+    can_be
+        .into_iter()
+        .find_map(|d| {
+            let taken = |slot: &i32| picks.iter().any(|p| same(p, d) && p.pick_number == *slot);
+            (1..=t.max_picks_per_user)
+                .find(|slot| !taken(slot))
+                .map(|slot| (slot, d))
+        })
         .ok_or(GenericError::Conflict(
             "The roster is full. Choose a player to drop",
         ))
@@ -157,14 +165,18 @@ pub(crate) async fn give(
 
 /// Which player goes to whose slot. Each goes to one in the same division unless
 /// the slots are shared. None when they do not match.
-fn matched(gives: &[(i32, bool)], wants: &[(i32, bool)], shared: bool) -> Option<Vec<(usize, usize)>> {
+fn matched(
+    gives: &[(i32, Division)],
+    wants: &[(i32, Division)],
+    shared: bool,
+) -> Option<Vec<(usize, usize)>> {
     if gives.len() != wants.len() {
         return None;
     }
     let mut left: Vec<usize> = (0..wants.len()).collect();
     let mut pairs = Vec::new();
-    for (i, (_, women)) in gives.iter().enumerate() {
-        let at = left.iter().position(|w| wants[*w].1 == *women);
+    for (i, (_, division)) in gives.iter().enumerate() {
+        let at = left.iter().position(|w| wants[*w].1 == *division);
         let at = if shared {
             at.or((!left.is_empty()).then_some(0))
         } else {
@@ -175,10 +187,10 @@ fn matched(gives: &[(i32, bool)], wants: &[(i32, bool)], shared: bool) -> Option
     Some(pairs)
 }
 
-fn marked(picks: &[fantasy_pick::Model]) -> Vec<(i32, bool)> {
+fn marked(picks: &[fantasy_pick::Model]) -> Vec<(i32, Division)> {
     picks
         .iter()
-        .map(|p| (p.player, Division::from(p.division.clone()) == Division::FPO))
+        .map(|p| (p.player, p.division.clone().into()))
         .collect()
 }
 
@@ -260,10 +272,11 @@ pub(crate) async fn swap(
 #[cfg(test)]
 mod tests {
     use super::matched;
+    use crate::dto::Division;
 
     #[test]
     fn matches() {
-        let (m, w) = (false, true);
+        let (m, w) = (Division::MPO, Division::FPO);
         assert_eq!(
             matched(&[(1, m), (2, w)], &[(3, w), (4, m)], false),
             Some(vec![(0, 1), (1, 0)])

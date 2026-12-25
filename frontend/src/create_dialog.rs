@@ -1,6 +1,7 @@
 //! The form for a new tournament or sub-tournament.
 
 use crate::api::Submit;
+use crate::division_fields;
 use crate::roster_fields;
 use crate::types::{CreateTournament, Division};
 use crate::widgets::{self, Cx};
@@ -12,7 +13,7 @@ pub struct CreateDialog {
     max_picks: i32,
     bench: i32,
     shared: bool,
-    divisions: [bool; 2],
+    divisions: Vec<Division>,
     submit: Submit,
 }
 
@@ -31,7 +32,7 @@ impl CreateDialog {
             max_picks: 3,
             bench: 1,
             shared: false,
-            divisions: [true, true],
+            divisions: Division::OPEN.to_vec(),
             submit: Submit::default(),
         }
     }
@@ -46,24 +47,18 @@ impl CreateDialog {
             if self.name.is_empty() && !self.submit.busy() && ui.memory(|m| m.focused().is_none()) {
                 name.request_focus();
             }
-            ui.horizontal(|ui| {
-                ui.label("Divisions");
-                for (on, division) in self.divisions.iter_mut().zip(Division::ALL) {
-                    ui.checkbox(on, division.label());
-                }
-            });
-            let divisions = self.divisions.iter().filter(|on| **on).count();
+            division_fields::show(ui, &mut self.divisions);
             roster_fields::show(
                 ui,
                 &mut self.max_picks,
                 &mut self.bench,
                 &mut self.shared,
-                divisions,
+                self.divisions.len(),
             );
             if let Some(e) = &self.submit.error {
                 widgets::error(ui, e);
             }
-            let ready = !self.name.trim().is_empty() && self.divisions.contains(&true);
+            let ready = !self.name.trim().is_empty() && !self.divisions.is_empty();
             let (ok, cancel) = widgets::dialog_buttons(ui, "Create", ready, self.submit.busy());
             (
                 ok || (ready && !self.submit.busy() && widgets::entered(ui, &name)),
@@ -71,22 +66,16 @@ impl CreateDialog {
             )
         });
         if send {
-            self.submit.start(
-                cx.api.post(
-                    &self.path,
-                    Some(&CreateTournament {
-                        name: self.name.trim().to_owned(),
-                        max_picks_per_user: self.max_picks,
-                        amount_in_bench: self.bench,
-                        shared_slots: self.shared,
-                        divisions: Division::ALL
-                            .into_iter()
-                            .zip(self.divisions)
-                            .filter_map(|(d, on)| on.then_some(d))
-                            .collect(),
-                    }),
-                ),
-            );
+            self.submit.start(cx.api.post(
+                &self.path,
+                Some(&CreateTournament {
+                    name: self.name.trim().to_owned(),
+                    max_picks_per_user: self.max_picks,
+                    amount_in_bench: self.bench,
+                    shared_slots: self.shared,
+                    divisions: self.divisions.clone(),
+                }),
+            ));
         } else if (cancel || close) && !self.submit.busy() {
             return Outcome::Cancelled;
         }

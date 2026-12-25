@@ -122,6 +122,16 @@ struct DivisionWrapper {
     division: Division,
 }
 
+/// Those that can be used, each once.
+fn known(divisions: &[DivisionWrapper]) -> Vec<Division> {
+    divisions
+        .iter()
+        .map(|d| d.division)
+        .filter(|d| *d != Division::Unknown)
+        .unique()
+        .collect()
+}
+
 #[derive(Debug, PartialEq, Clone)]
 pub struct DateRange {
     start: DateTime<chrono_tz::Tz>,
@@ -247,40 +257,44 @@ fn finished_rounds() -> MutexGuard<'static, FinishedRounds> {
 }
 
 impl CompetitionInfo {
-    /// Everything as it is at PDGA now.
-    pub async fn from_web(competition_id: u32) -> Result<Self, GenericError> {
-        Self::fetch(competition_id, false).await
+    /// Everything as it is at PDGA now, in those of the divisions that it has.
+    pub async fn from_web(competition_id: u32, divisions: &[Division]) -> Result<Self, GenericError> {
+        Self::fetch(competition_id, divisions, false).await
     }
 
     /// Like `from_web`, but rounds that are over are only fetched once an hour.
-    pub async fn from_web_keeping_rounds(competition_id: u32) -> Result<Self, GenericError> {
-        Self::fetch(competition_id, true).await
+    pub async fn from_web_keeping_rounds(
+        competition_id: u32,
+        divisions: &[Division],
+    ) -> Result<Self, GenericError> {
+        Self::fetch(competition_id, divisions, true).await
     }
 
-    async fn fetch(competition_id: u32, keep_rounds: bool) -> Result<Self, GenericError> {
+    async fn fetch(
+        competition_id: u32,
+        wanted: &[Division],
+        keep_rounds: bool,
+    ) -> Result<Self, GenericError> {
         let mut info = Self::get_pdga_competition_info(competition_id).await?;
         info.round_labels
             .sort_by(|a, b| a.round_number.cmp(&b.round_number));
         let date_range = DateRange::from_api_comp_info(&info).await.unwrap();
 
-        let divs = info
-            .divisions
-            .into_iter()
-            .filter_map(|d| {
-                let div = d.division;
-                if div == Division::Unknown {
-                    None
-                } else {
-                    Some(div)
-                }
-            })
-            .dedup()
-            .collect_vec();
+        let mut divs = known(&info.divisions);
+        if divs.iter().any(|d| wanted.contains(d)) {
+            divs.retain(|d| wanted.contains(d));
+        } else {
+            // One is enough to tell when the competition starts and is over
+            divs.truncate(1);
+        }
         let mut rounds = Vec::new();
         let round_labels = info.round_labels.iter().map(RoundLabelInfo::from).collect_vec();
         for round_label in &round_labels {
             let key = (competition_id, round_label.round_number);
-            let kept = finished_rounds().get(key, Instant::now());
+            let kept = finished_rounds()
+                .get(key, Instant::now())
+                // A tournament may have got more divisions
+                .filter(|round| divs.iter().all(|d| round.divs.contains(d)));
             if let Some(round) = kept.filter(|_| keep_rounds) {
                 rounds.push(round);
             } else if let Ok(round) =
@@ -312,6 +326,13 @@ impl CompetitionInfo {
             date_range,
         };
         Ok(out)
+    }
+
+    /// The divisions of an event, with a single request.
+    pub(crate) async fn divisions_of(competition_id: u32) -> Result<Vec<Division>, GenericError> {
+        Ok(known(
+            &Self::get_pdga_competition_info(competition_id).await?.divisions,
+        ))
     }
 
     /// The name, first and last day of an event, with a single request.
@@ -396,7 +417,7 @@ mod tests {
     #[tokio::test]
     async fn finished_rounds_are_kept_for_an_hour() {
         let divs = [Division::MPO, Division::FPO];
-        let info = CompetitionInfo::from_web(78195).await.unwrap();
+        let info = CompetitionInfo::from_web(78195, &divs).await.unwrap();
         let round = &info.rounds[0];
         let (key, now) = ((1, 1), Instant::now());
         let mut kept = FinishedRounds::default();
@@ -443,7 +464,7 @@ mod tests {
 
     #[tokio::test]
     async fn test_competition_info() {
-        let info = CompetitionInfo::from_web(77583).await;
+        let info = CompetitionInfo::from_web(77583, &[Division::MPO]).await;
         assert!(info.is_ok())
     }
 }

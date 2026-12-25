@@ -67,7 +67,10 @@ async fn main() -> Result<(), rocket::Error> {
                         > comp.start_date.checked_sub_days(Days::new(2)).unwrap()
                     {
                         // A PDGA hiccup must not end this background task
-                        match CompetitionInfo::from_web(comp.id as u32).await {
+                        let divisions = service::divisions::of_competition(&db, comp.id, None)
+                            .await
+                            .unwrap_or_default();
+                        match CompetitionInfo::from_web(comp.id as u32, &divisions).await {
                             Ok(comp_info) => {
                                 if let Err(e) = comp_info.save_round_scores(&db).await {
                                     error!("Unable to save scores for competition {}: {:#?}", comp.id, e);

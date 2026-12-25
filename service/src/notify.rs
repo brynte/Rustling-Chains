@@ -3,7 +3,6 @@
 //! who want that.
 
 use crate::admin::db_error;
-use crate::dto::Division;
 use crate::error::GenericError;
 use crate::exchange_windows::see_which_users_can_exchange;
 use crate::get_competitions_in_fantasy_tournament;
@@ -245,19 +244,18 @@ fn date(next: &NextCompetition) -> String {
 
 /// For example "2 empty MPO slots and 1 empty FPO slot".
 fn slots(missing: &[Missing]) -> String {
-    missing
+    let all: Vec<String> = missing
         .iter()
         .map(|m| {
-            let division = match m.division {
-                Some(Division::MPO) => "MPO ",
-                Some(Division::FPO) => "FPO ",
-                Some(Division::Unknown) | None => "",
-            };
+            let division = m.division.map_or(String::new(), |d| format!("{d} "));
             let s = if m.empty == 1 { "" } else { "s" };
             format!("{} empty {division}slot{s}", m.empty)
         })
-        .collect::<Vec<_>>()
-        .join(" and ")
+        .collect();
+    match all.split_last() {
+        Some((last, others)) if !others.is_empty() => format!("{} and {last}", others.join(", ")),
+        _ => all.concat(),
+    }
 }
 
 fn open_body(next: Option<&NextCompetition>, missing: &[Missing]) -> String {
@@ -476,6 +474,7 @@ pub async fn set_mail_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dto::Division;
 
     #[test]
     fn reminders() {
@@ -501,6 +500,14 @@ mod tests {
         assert_eq!(
             slots(&[m(Some(Division::MPO), 2), m(Some(Division::FPO), 1)]),
             "2 empty MPO slots and 1 empty FPO slot"
+        );
+        assert_eq!(
+            slots(&[
+                m(Some(Division::MPO), 1),
+                m(Some(Division::MP40), 2),
+                m(Some(Division::FA1), 1)
+            ]),
+            "1 empty MPO slot, 2 empty MP40 slots and 1 empty FA1 slot"
         );
     }
 }

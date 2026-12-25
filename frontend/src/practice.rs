@@ -137,7 +137,7 @@ impl Game {
         };
         let fewest = self.divisions.iter().map(|d| has(*d)).min().unwrap_or(0);
         let mut ranked = Vec::new();
-        for d in Division::ALL.into_iter().filter(|d| self.room(team, *d)) {
+        for &d in self.divisions.iter().filter(|d| self.room(team, **d)) {
             // About as many in each division
             let even = 0.5_f32.powi((has(d) - fewest) as i32);
             // How many better ones to expect in a competition
@@ -195,7 +195,7 @@ impl PracticePage {
             place: 0,
             slots: 3,
             shared: false,
-            divisions: Division::ALL.to_vec(),
+            divisions: Division::OPEN.to_vec(),
             seconds: Some(90),
             game: None,
             show_teams: false,
@@ -543,7 +543,7 @@ mod tests {
             registered: 0,
             lists: 0,
         };
-        let (m, f) = (Division::ALL[0], Division::ALL[1]);
+        let (m, f) = (Division::OPEN[0], Division::OPEN[1]);
         let players = [
             player(1, m, Some(1050)),
             player(2, m, Some(1040)),
@@ -604,7 +604,7 @@ mod tests {
             .map(|i| PoolPlayer {
                 pdga_number: i,
                 name: i.to_string(),
-                division: Division::ALL[i as usize / 30],
+                division: Division::OPEN[i as usize / 30],
                 rating: Some(1050 - 2 * i),
                 plays: if i == 0 { 0.0 } else { 1.0 },
                 registered: usize::from(i != 0),
@@ -618,7 +618,7 @@ mod tests {
                 me: 9,
                 slots: 6,
                 shared: true,
-                divisions: Division::ALL.to_vec(),
+                divisions: Division::OPEN.to_vec(),
                 turns: turns(DraftModel::Snake, 4, 6, &mut chance),
                 picks: Vec::new(),
                 chance,
@@ -635,7 +635,7 @@ mod tests {
                 let women = game
                     .picks
                     .iter()
-                    .filter(|(team, p)| *team == t && p.division == Division::ALL[1])
+                    .filter(|(team, p)| *team == t && p.division == Division::OPEN[1])
                     .count();
                 assert!((2..=4).contains(&women), "{women} of 6");
             }
@@ -648,7 +648,7 @@ mod tests {
             .map(|i| PoolPlayer {
                 pdga_number: i,
                 name: i.to_string(),
-                division: Division::ALL[i as usize % 2],
+                division: Division::OPEN[i as usize % 2],
                 rating: Some(1000 - i),
                 plays: 1.0,
                 registered: 0,
@@ -661,7 +661,7 @@ mod tests {
             me: 9,
             slots: 2,
             shared: false,
-            divisions: Division::ALL.to_vec(),
+            divisions: Division::OPEN.to_vec(),
             turns: turns(DraftModel::Snake, 3, 4, &mut chance),
             picks: Vec::new(),
             chance,
@@ -675,7 +675,7 @@ mod tests {
             game.picks.push((t, p));
         }
         for t in 0..3 {
-            for d in Division::ALL {
+            for d in Division::OPEN {
                 let has = |(team, p): &&(usize, PoolPlayer)| *team == t && p.division == d;
                 assert_eq!(game.picks.iter().filter(has).count(), 2);
             }

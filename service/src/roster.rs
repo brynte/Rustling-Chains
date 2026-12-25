@@ -90,7 +90,12 @@ pub async fn save(
         ));
     }
     for pick in picks {
-        let division = crate::dto::division_in(&txn, pick.pdga_number, tournament_id).await?;
+        // Those who are there already stay in their division
+        let has = own.iter().find(|o| o.pdga_number == pick.pdga_number);
+        let division = match has.map_or(pick.division, |o| o.division) {
+            Some(division) => division,
+            None => crate::divisions::for_player(&txn, pick.pdga_number, tournament_id).await?[0],
+        };
         pick.change_or_insert(&txn, user_id, tournament_id, division)
             .await?;
     }
@@ -126,12 +131,12 @@ pub(crate) async fn renumber(
     max: i32,
     bench: i32,
 ) -> Result<Vec<i32>> {
-    picks.sort_by_key(|p| (p.pick_number, Division::from(p.division.clone()) == Division::FPO));
+    picks.sort_by_key(|p| (p.pick_number, Division::from(p.division.clone())));
     let all: Vec<i32> = picks.iter().map(|p| p.id).collect();
-    let mut groups: BTreeMap<(i32, bool), Vec<fantasy_pick::Model>> = BTreeMap::new();
+    let mut groups: BTreeMap<(i32, Option<Division>), Vec<fantasy_pick::Model>> = BTreeMap::new();
     for p in picks {
-        let women = Division::from(p.division.clone()) == Division::FPO;
-        groups.entry((p.user, women && !shared)).or_default().push(p);
+        let division = (!shared).then(|| p.division.clone().into());
+        groups.entry((p.user, division)).or_default().push(p);
     }
     let (mut moved, mut gone) = (Vec::new(), Vec::new());
     for group in groups.values() {

@@ -5,25 +5,167 @@ use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// PDGA's divisions for pros and amateurs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "UPPERCASE")]
 pub enum Division {
-    #[serde(rename = "MPO")]
     Mpo,
-    #[serde(rename = "FPO")]
     Fpo,
+    Mp40,
+    Mp50,
+    Mp55,
+    Mp60,
+    Mp65,
+    Mp70,
+    Mp75,
+    Mp80,
+    Fp40,
+    Fp50,
+    Fp55,
+    Fp60,
+    Fp65,
+    Fp70,
+    Fp75,
+    Fp80,
+    Ma1,
+    Ma2,
+    Ma3,
+    Ma4,
+    Fa1,
+    Fa2,
+    Fa3,
+    Fa4,
+    Ma40,
+    Ma50,
+    Ma55,
+    Ma60,
+    Ma65,
+    Ma70,
+    Ma75,
+    Ma80,
+    Fa40,
+    Fa50,
+    Fa55,
+    Fa60,
+    Fa65,
+    Fa70,
+    Fa75,
+    Fa80,
     #[serde(other)]
     Unknown,
 }
 
 impl Division {
-    pub const ALL: [Self; 2] = [Self::Mpo, Self::Fpo];
+    /// In the order they are shown.
+    pub const ALL: [Self; 42] = [
+        Self::Mpo,
+        Self::Fpo,
+        Self::Mp40,
+        Self::Mp50,
+        Self::Mp55,
+        Self::Mp60,
+        Self::Mp65,
+        Self::Mp70,
+        Self::Mp75,
+        Self::Mp80,
+        Self::Fp40,
+        Self::Fp50,
+        Self::Fp55,
+        Self::Fp60,
+        Self::Fp65,
+        Self::Fp70,
+        Self::Fp75,
+        Self::Fp80,
+        Self::Ma1,
+        Self::Ma2,
+        Self::Ma3,
+        Self::Ma4,
+        Self::Fa1,
+        Self::Fa2,
+        Self::Fa3,
+        Self::Fa4,
+        Self::Ma40,
+        Self::Ma50,
+        Self::Ma55,
+        Self::Ma60,
+        Self::Ma65,
+        Self::Ma70,
+        Self::Ma75,
+        Self::Ma80,
+        Self::Fa40,
+        Self::Fa50,
+        Self::Fa55,
+        Self::Fa60,
+        Self::Fa65,
+        Self::Fa70,
+        Self::Fa75,
+        Self::Fa80,
+    ];
+
+    /// What a new tournament has.
+    pub const OPEN: [Self; 2] = [Self::Mpo, Self::Fpo];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Mpo => "MPO",
             Self::Fpo => "FPO",
+            Self::Mp40 => "MP40",
+            Self::Mp50 => "MP50",
+            Self::Mp55 => "MP55",
+            Self::Mp60 => "MP60",
+            Self::Mp65 => "MP65",
+            Self::Mp70 => "MP70",
+            Self::Mp75 => "MP75",
+            Self::Mp80 => "MP80",
+            Self::Fp40 => "FP40",
+            Self::Fp50 => "FP50",
+            Self::Fp55 => "FP55",
+            Self::Fp60 => "FP60",
+            Self::Fp65 => "FP65",
+            Self::Fp70 => "FP70",
+            Self::Fp75 => "FP75",
+            Self::Fp80 => "FP80",
+            Self::Ma1 => "MA1",
+            Self::Ma2 => "MA2",
+            Self::Ma3 => "MA3",
+            Self::Ma4 => "MA4",
+            Self::Fa1 => "FA1",
+            Self::Fa2 => "FA2",
+            Self::Fa3 => "FA3",
+            Self::Fa4 => "FA4",
+            Self::Ma40 => "MA40",
+            Self::Ma50 => "MA50",
+            Self::Ma55 => "MA55",
+            Self::Ma60 => "MA60",
+            Self::Ma65 => "MA65",
+            Self::Ma70 => "MA70",
+            Self::Ma75 => "MA75",
+            Self::Ma80 => "MA80",
+            Self::Fa40 => "FA40",
+            Self::Fa50 => "FA50",
+            Self::Fa55 => "FA55",
+            Self::Fa60 => "FA60",
+            Self::Fa65 => "FA65",
+            Self::Fa70 => "FA70",
+            Self::Fa75 => "FA75",
+            Self::Fa80 => "FA80",
             Self::Unknown => "Unknown",
         }
+    }
+
+    /// Amateurs can also have divisions by age, such as MA40.
+    pub fn is_amateur(self) -> bool {
+        self.label()[1..].starts_with('A')
+    }
+}
+
+/// For example "MPO, FPO and MP40".
+pub fn division_names(divisions: &[Division]) -> String {
+    let names: Vec<&str> = divisions.iter().map(|d| d.label()).collect();
+    match names.split_last() {
+        Some((last, others)) if !others.is_empty() => format!("{} and {last}", others.join(", ")),
+        Some((last, _)) => (*last).to_owned(),
+        None => String::new(),
     }
 }
 
@@ -263,6 +405,9 @@ pub struct UpcomingEvent {
     pub city: String,
     pub region: Option<String>,
     pub country: String,
+    /// Has no pro divisions.
+    #[serde(default)]
+    pub amateur: bool,
 }
 
 impl UpcomingEvent {
@@ -1007,5 +1152,13 @@ mod tests {
         assert_eq!(s.competition_scores.total_score, 100);
         let d: Vec<Division> = serde_json::from_str(r#"["MPO","FPO","XYZ"]"#).unwrap();
         assert_eq!(d, [Division::Mpo, Division::Fpo, Division::Unknown]);
+        for d in Division::ALL {
+            assert_eq!(serde_json::to_value(d).unwrap(), d.label());
+        }
+        assert!(
+            Division::Fa1.is_amateur() && !Division::Mp40.is_amateur() && !Division::Unknown.is_amateur()
+        );
+        assert_eq!(division_names(&d[..2]), "MPO and FPO");
+        assert_eq!(division_names(&Division::ALL[..3]), "MPO, FPO and MP40");
     }
 }

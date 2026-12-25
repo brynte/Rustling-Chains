@@ -175,12 +175,15 @@ impl BidsPage {
             .map(str::to_owned)
             .collect();
         let registered = self.registered.ok().and_then(|r| r.as_ref());
+        let mut seen = std::collections::HashSet::new();
         let mut hits = players
             .iter()
             .filter(|p| self.division.is_none_or(|d| d == p.division) && p.matches(&words))
-            .filter(|p| !self.rosters.is_taken(p.pdga_number));
+            .filter(|p| !self.rosters.is_taken(p.pdga_number))
+            // Whoever plays in several divisions is there once for each
+            .filter(|p| seen.insert(p.pdga_number));
         for p in hits.by_ref().take(LISTED) {
-            let mark = registered.map_or("", |r| r.mark(p.pdga_number));
+            let mark = registered.map_or("", |r| r.mark(p.pdga_number, Some(p.division)));
             let under = format!("{}{mark}", p.about());
             let bid = RichText::new("Bid").color(theme::ACCENT).strong();
             if widgets::player_row(ui, cx.api, p.pdga_number, &p.name, &under, Some(bid)).clicked() {

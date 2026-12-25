@@ -425,7 +425,7 @@ impl TournamentPage {
             self.competition_added(cx.api);
             return;
         }
-        picker.poll(ctx, cx.api);
+        picker.poll(ctx, cx.api, Some(self.id));
         let added: Vec<i32> = self
             .competitions
             .ok()

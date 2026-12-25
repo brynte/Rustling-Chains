@@ -106,10 +106,12 @@ async fn left(
 }
 
 async fn running(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Option<competition::Model>> {
-    Ok(crate::get_competitions_in_fantasy_tournament(db, tournament_id, false)
-        .await?
-        .into_iter()
-        .find(|c| c.status == CompetitionStatus::Running))
+    Ok(
+        crate::get_competitions_in_fantasy_tournament(db, tournament_id, false)
+            .await?
+            .into_iter()
+            .find(|c| c.status == CompetitionStatus::Running),
+    )
 }
 
 async fn has_player(db: &impl ConnectionTrait, tournament_id: i32, user: i32, player: i32) -> Result<bool> {

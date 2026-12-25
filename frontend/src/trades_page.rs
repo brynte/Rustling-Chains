@@ -221,7 +221,7 @@ fn choose(ui: &mut Ui, cx: &Cx, picks: &[Pick], chosen: &mut Vec<i32>, registere
             crate::portrait::portrait(ui, cx.api, p.pdga_number, 28.0);
             ui.label(name(p));
             let division = p.division.map_or("", |d| d.label());
-            let mark = registered.map_or("", |r| r.mark(p.pdga_number));
+            let mark = registered.map_or("", |r| r.mark(p.pdga_number, p.division));
             widgets::muted(ui, &format!("{division}{mark}"));
         });
     }

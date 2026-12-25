@@ -31,15 +31,15 @@ pub(crate) async fn get_draft_players(user: UserAuthentication, db: &Db, id: i32
 
 /// Adds everyone who has played in an event to those who can be picked
 #[openapi(tag = "Draft")]
-#[post("/fantasy-tournament/<_id>/draft/players/<event>")]
+#[post("/fantasy-tournament/<id>/draft/players/<event>")]
 pub(crate) async fn add_draft_players(
     auth: TournamentAuthentication,
     db: &Db,
-    _id: i32,
+    id: i32,
     event: u32,
 ) -> Result<String, GenericError> {
     auth.assure_ownership()?;
-    let count = pool::add_from_event(db, event).await?;
+    let count = pool::add_from_event(db, id, event).await?;
     Ok(format!("{count} players"))
 }
 
@@ -85,6 +85,9 @@ pub(crate) async fn remove_draft_plan(auth: TournamentAuthentication, db: &Db, i
 #[derive(Deserialize, JsonSchema)]
 pub struct Choice {
     pdga_number: i32,
+    /// For someone who plays in several of them
+    #[serde(default)]
+    division: Option<service::dto::Division>,
     /// Which of the draft's rosters, when it fills several
     #[serde(default)]
     roster: usize,
@@ -99,6 +102,7 @@ pub(crate) async fn draft_pick(user: UserAuthentication, db: &Db, id: i32, choic
     let action = Action::Choose {
         user: user.to_user_model()?.id,
         player: choice.pdga_number,
+        division: choice.division,
         roster: choice.roster,
         bid: choice.bid.unwrap_or(1),
     };

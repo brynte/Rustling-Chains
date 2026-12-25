@@ -485,7 +485,9 @@ pub async fn get_tournament_divisions(
         .all(db)
         .await?;
 
-    Ok(picks.iter().map(|p| p.clone().division.into()).collect())
+    let mut divisions: Vec<dto::Division> = picks.into_iter().map(|p| p.division.into()).collect();
+    divisions.sort_unstable();
+    Ok(divisions)
 }
 
 pub async fn is_competition_added(db: &impl ConnectionTrait, competition_id: u32) -> Result<bool, DbErr> {
@@ -520,25 +522,6 @@ pub async fn competitions_to_update(
         .all(db)
         .await
         .map_err(|_| GenericError::UnknownError("Unknown error while trying to find active competitions"))
-}
-
-pub async fn get_player_division_in_tournament(
-    db: &impl ConnectionTrait,
-    player_id: i32,
-    tournament_id: i32,
-) -> Result<Option<dto::Division>, GenericError> {
-    PlayerDivisionInFantasyTournament::find()
-        .filter(
-            player_division_in_fantasy_tournament::Column::PlayerPdgaNumber
-                .eq(player_id)
-                .and(player_division_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id)),
-        )
-        .one(db)
-        .await
-        .map(|p| p.map(|p| p.division.into()))
-        .map_err(|_| {
-            GenericError::UnknownError("Unknown error while trying to find player division in tournament")
-        })
 }
 
 pub async fn get_player_positions_in_round(
@@ -583,13 +566,9 @@ pub async fn get_competitions_in_fantasy_tournament(
     let mut competitions = CompetitionInFantasyTournament::find()
         .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(fantasy_tournament_id));
     if !past {
-        competitions =
-            competitions.filter(competition_in_fantasy_tournament::Column::SeasonId.is_null());
+        competitions = competitions.filter(competition_in_fantasy_tournament::Column::SeasonId.is_null());
     }
-    let competitions = competitions
-        .all(db)
-        .await
-        .expect("good query");
+    let competitions = competitions.all(db).await.expect("good query");
     let mut out_things = Vec::new();
     for competition in competitions {
         competition

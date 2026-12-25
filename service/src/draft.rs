@@ -8,9 +8,9 @@ use crate::dto::Division;
 use crate::error::GenericError;
 use crate::notify::{tell, News};
 use crate::parts;
-use crate::{pool, registration};
 use crate::status::{full_name, members};
 use crate::{get_competitions_in_fantasy_tournament, get_user_participants_in_tournament};
+use crate::{pool, registration};
 use chrono::{Duration, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
 use entity::{
@@ -27,7 +27,7 @@ use sea_orm::{
     QuerySelect,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 type Result<T> = std::result::Result<T, GenericError>;
 
@@ -268,14 +268,12 @@ async fn start_with(db: &DatabaseConnection, id: i32, new: StartDraft, planned: 
     }
 
     let pool = pool::all(&txn).await?;
-    let count = |division| pool.iter().filter(|p| p.division == division).count();
-    if !enough(
-        &rosters,
-        order.len(),
-        settings.share_players,
-        count(Division::MPO),
-        count(Division::FPO),
-    ) {
+    // Somebody who is in two divisions can only be picked once
+    let count = |divisions: &[Division]| {
+        let within = pool.iter().filter(|p| divisions.contains(&p.division));
+        within.map(|p| p.pdga_number).collect::<HashSet<_>>().len()
+    };
+    if !enough(&rosters, order.len(), settings.share_players, count) {
         return Err(GenericError::Conflict(
             "There are not enough players to pick from. Add players from an event first",
         ));
@@ -396,6 +394,8 @@ pub enum Action {
     Choose {
         user: i32,
         player: i32,
+        /// For someone who plays in several of them
+        division: Option<Division>,
         /// Its place in `Draft::subs`, from 1; 0 for the tournament itself
         roster: usize,
         bid: i32,
@@ -441,15 +441,23 @@ pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()>
         Action::Choose {
             user,
             player,
+            division,
             roster,
             bid,
         } => {
-            let division = pool::all(&txn)
-                .await?
+            let pool = pool::all(&txn).await?;
+            let can_be: Vec<Division> = pool
                 .iter()
-                .find(|p| p.pdga_number == player && d.has_division(p.division))
-                .ok_or(GenericError::BadRequest("That player cannot be picked here"))?
-                .division;
+                .filter(|p| p.pdga_number == player && division.map_or(true, |d| d == p.division))
+                .map(|p| p.division)
+                .filter(|p| d.has_division(*p))
+                .collect();
+            let division = can_be
+                .iter()
+                .find(|p| d.free(user, roster, **p) > 0)
+                .or(can_be.first())
+                .copied()
+                .ok_or(GenericError::BadRequest("That player cannot be picked here"))?;
             d.choose(user, player, roster, division, bid)?;
         }
         Action::Bid { user, player, amount } => d.bid(user, player, amount)?,

@@ -36,11 +36,92 @@ pub enum CompetitionStatus {
 }
 #[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Enum", enum_name = "division")]
+/// PDGA's divisions for pros and amateurs
 pub enum Division {
-    #[sea_orm(string_value = "Fpo")]
-    Fpo,
     #[sea_orm(string_value = "Mpo")]
     Mpo,
+    #[sea_orm(string_value = "Fpo")]
+    Fpo,
+    #[sea_orm(string_value = "Mp40")]
+    Mp40,
+    #[sea_orm(string_value = "Mp50")]
+    Mp50,
+    #[sea_orm(string_value = "Mp55")]
+    Mp55,
+    #[sea_orm(string_value = "Mp60")]
+    Mp60,
+    #[sea_orm(string_value = "Mp65")]
+    Mp65,
+    #[sea_orm(string_value = "Mp70")]
+    Mp70,
+    #[sea_orm(string_value = "Mp75")]
+    Mp75,
+    #[sea_orm(string_value = "Mp80")]
+    Mp80,
+    #[sea_orm(string_value = "Fp40")]
+    Fp40,
+    #[sea_orm(string_value = "Fp50")]
+    Fp50,
+    #[sea_orm(string_value = "Fp55")]
+    Fp55,
+    #[sea_orm(string_value = "Fp60")]
+    Fp60,
+    #[sea_orm(string_value = "Fp65")]
+    Fp65,
+    #[sea_orm(string_value = "Fp70")]
+    Fp70,
+    #[sea_orm(string_value = "Fp75")]
+    Fp75,
+    #[sea_orm(string_value = "Fp80")]
+    Fp80,
+    #[sea_orm(string_value = "Ma1")]
+    Ma1,
+    #[sea_orm(string_value = "Ma2")]
+    Ma2,
+    #[sea_orm(string_value = "Ma3")]
+    Ma3,
+    #[sea_orm(string_value = "Ma4")]
+    Ma4,
+    #[sea_orm(string_value = "Fa1")]
+    Fa1,
+    #[sea_orm(string_value = "Fa2")]
+    Fa2,
+    #[sea_orm(string_value = "Fa3")]
+    Fa3,
+    #[sea_orm(string_value = "Fa4")]
+    Fa4,
+    #[sea_orm(string_value = "Ma40")]
+    Ma40,
+    #[sea_orm(string_value = "Ma50")]
+    Ma50,
+    #[sea_orm(string_value = "Ma55")]
+    Ma55,
+    #[sea_orm(string_value = "Ma60")]
+    Ma60,
+    #[sea_orm(string_value = "Ma65")]
+    Ma65,
+    #[sea_orm(string_value = "Ma70")]
+    Ma70,
+    #[sea_orm(string_value = "Ma75")]
+    Ma75,
+    #[sea_orm(string_value = "Ma80")]
+    Ma80,
+    #[sea_orm(string_value = "Fa40")]
+    Fa40,
+    #[sea_orm(string_value = "Fa50")]
+    Fa50,
+    #[sea_orm(string_value = "Fa55")]
+    Fa55,
+    #[sea_orm(string_value = "Fa60")]
+    Fa60,
+    #[sea_orm(string_value = "Fa65")]
+    Fa65,
+    #[sea_orm(string_value = "Fa70")]
+    Fa70,
+    #[sea_orm(string_value = "Fa75")]
+    Fa75,
+    #[sea_orm(string_value = "Fa80")]
+    Fa80,
 }
 #[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(

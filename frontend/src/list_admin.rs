@@ -126,7 +126,7 @@ impl ListAdmin {
             Dialog::Name(None, _) => ("New list", "Create"),
             Dialog::Name(..) => ("Rename list", "Save"),
             Dialog::Add(_, picker) => {
-                picker.poll(ctx, cx.api);
+                picker.poll(ctx, cx.api, None);
                 ("Add to the list", "Add")
             }
             Dialog::Delete(..) => ("Delete list", "Delete"),

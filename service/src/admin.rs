@@ -583,8 +583,9 @@ pub async fn tournament_settings(db: &impl ConnectionTrait, id: i32) -> Result<T
         bench_size: tournament.bench_size,
         shared_slots: Some(tournament.shared_slots),
         // Always in the same order
-        divisions: [Division::MPO, Division::FPO]
-            .into_iter()
+        divisions: Division::ALL
+            .iter()
+            .copied()
             .filter(|d| divisions.contains(d))
             .collect(),
         remove_picks: false,
@@ -620,15 +621,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
             "The bench must be smaller than the number of picks",
         ));
     }
-    let mut divisions = Vec::new();
-    for division in new.divisions {
-        if division != Division::Unknown && !divisions.contains(&division) {
-            divisions.push(division);
-        }
-    }
-    if divisions.is_empty() {
-        return Err(GenericError::BadRequest("Choose at least one division"));
-    }
+    let divisions = crate::divisions::checked(&new.divisions)?;
 
     let txn = begin(db).await?;
     crate::draft::require_none(&txn, id).await?;
@@ -888,7 +881,7 @@ pub async fn set_pick(db: &DatabaseConnection, tournament_id: i32, pick: SetPick
         if !crate::player_exists(&txn, pick.pdga_number).await {
             return Err(GenericError::BadRequest(UNKNOWN_PLAYER));
         }
-        crate::dto::division_in(&txn, pick.pdga_number, tournament_id).await?
+        crate::divisions::for_player(&txn, pick.pdga_number, tournament_id).await?[0]
     } else {
         pick.division
     };
@@ -1018,7 +1011,8 @@ pub async fn recalculate(db: &DatabaseConnection, tournament_id: i32, id: i32) -
             "Connect the placeholder to its PDGA event first",
         ));
     }
-    let info = CompetitionInfo::from_web(id as u32).await?;
+    let info =
+        CompetitionInfo::from_web(id as u32, &crate::divisions::of_competition(db, id, None).await?).await?;
     let txn = begin(db).await?;
     info.save_round_scores(&txn).await?;
     info.save_user_scores(&txn, tournament_id as u32).await?;

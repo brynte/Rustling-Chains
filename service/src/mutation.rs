@@ -125,11 +125,12 @@ pub async fn update_active_competitions(db: &DatabaseConnection) -> Result<(), G
 
 async fn update_competition(db: &DatabaseConnection, model: competition::Model) -> Result<(), GenericError> {
     let id = model.id;
-    let mut info = dto::CompetitionInfo::from_web_keeping_rounds(id as u32).await?;
+    let divisions = crate::divisions::of_competition(db, id, None).await?;
+    let mut info = dto::CompetitionInfo::from_web_keeping_rounds(id as u32, &divisions).await?;
     let mut status: CompetitionStatus = info.status().into();
     if status == CompetitionStatus::Finished {
         // The final results must not be from up to an hour ago
-        info = dto::CompetitionInfo::from_web(id as u32).await?;
+        info = dto::CompetitionInfo::from_web(id as u32, &divisions).await?;
         status = info.status().into();
     }
     // Also the last time, when it has just finished
@@ -201,6 +202,8 @@ pub async fn insert_competition_in_fantasy(
     competition_id: u32,
     level: dto::CompetitionLevel,
 ) -> Result<(), GenericError> {
+    let tournament = Some(fantasy_tournament_id as i32);
+    let divisions = crate::divisions::of_competition(db, competition_id as i32, tournament).await?;
     match Competition::find_by_id(competition_id as i32)
         .one(db)
         .await
@@ -236,7 +239,7 @@ pub async fn insert_competition_in_fantasy(
                         )
                     })?;
                     // The players' divisions are gone if the tournament that knew them was deleted
-                    let competition = dto::CompetitionInfo::from_web(competition_id).await?;
+                    let competition = dto::CompetitionInfo::from_web(competition_id, &divisions).await?;
                     competition
                         .insert_players(db, Some(fantasy_tournament_id as i32))
                         .await?;
@@ -245,7 +248,7 @@ pub async fn insert_competition_in_fantasy(
             }
         }
         None => {
-            let competition = dto::CompetitionInfo::from_web(competition_id).await?;
+            let competition = dto::CompetitionInfo::from_web(competition_id, &divisions).await?;
             let level = dto::CompetitionLevel::for_event(&competition.name, level);
             competition.insert_in_db(db, level.into()).await?;
 

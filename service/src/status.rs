@@ -116,7 +116,7 @@ pub(crate) async fn missing(
             .into_iter()
             .collect());
     }
-    Ok(divisions
+    let mut missing: Vec<Missing> = divisions
         .into_iter()
         .map(|d| Missing {
             empty: tournament.max_picks_per_user
@@ -124,7 +124,9 @@ pub(crate) async fn missing(
             division: Some(d.division.into()),
         })
         .filter(|m| m.empty > 0)
-        .collect())
+        .collect();
+    missing.sort_by_key(|m| m.division);
+    Ok(missing)
 }
 
 pub(crate) async fn not_playing(
@@ -141,8 +143,8 @@ pub(crate) async fn not_playing(
     let mut absent: Vec<i32> = crate::deals::picks_of(db, tournament_id, user_id)
         .await?
         .into_iter()
+        .filter(|p| !next.has(p.player, p.division.clone().into()))
         .map(|p| p.player)
-        .filter(|p| !next.players.contains(p))
         .collect();
     absent.sort_unstable();
     let names = player_names(db, absent.iter().copied()).await?;

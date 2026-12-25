@@ -13,6 +13,7 @@ mod bids_page;
 mod calendar;
 mod chat_page;
 mod create_dialog;
+mod division_fields;
 mod draft_page;
 mod draft_plan;
 mod draft_setup;

@@ -3,7 +3,7 @@
 //! owner and participants always follow the main tournament's.
 
 use crate::admin::{begin, checked_name, commit, db_error, delete_with_parts, MAX_PICKS};
-use crate::dto::{CreateTournament, Division};
+use crate::dto::CreateTournament;
 use crate::error::GenericError;
 use entity::{fantasy_tournament, fantasy_tournament_division};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
@@ -118,15 +118,7 @@ pub async fn create(db: &DatabaseConnection, main_id: i32, new: CreateTournament
             "The bench must be smaller than the number of picks",
         ));
     }
-    let mut divisions: Vec<Division> = Vec::new();
-    for division in new.divisions {
-        if division != Division::Unknown && !divisions.contains(&division) {
-            divisions.push(division);
-        }
-    }
-    if divisions.is_empty() {
-        return Err(GenericError::BadRequest("Choose at least one division"));
-    }
+    let divisions = crate::divisions::checked(&new.divisions)?;
 
     let txn = begin(db).await?;
     let main = find(&txn, main_id).await?;

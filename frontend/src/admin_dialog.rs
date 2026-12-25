@@ -382,18 +382,7 @@ impl Dialog {
                     &mut t.shared_slots,
                     t.divisions.len(),
                 );
-                ui.horizontal(|ui| {
-                    ui.label("Divisions");
-                    for d in Division::ALL {
-                        let mut on = t.divisions.contains(&d);
-                        if ui.checkbox(&mut on, d.label()).changed() {
-                            t.divisions.retain(|x| *x != d);
-                            if on {
-                                t.divisions.push(d);
-                            }
-                        }
-                    }
-                });
+                crate::division_fields::show(ui, &mut t.divisions);
             }
             Self::Member {
                 tournament,
@@ -586,7 +575,7 @@ impl Editor {
             picker, tournament, ..
         } = dialog
         {
-            picker.poll(ctx, cx.api);
+            picker.poll(ctx, cx.api, Some(*tournament));
             coming = cx
                 .background
                 .of(*tournament)

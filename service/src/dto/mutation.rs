@@ -1,5 +1,3 @@
-use std::fmt::Display;
-
 use bcrypt::{hash, DEFAULT_COST};
 use log::error;
 use rocket::http::CookieJar;
@@ -21,70 +19,6 @@ use crate::dto::pdga::{add_players, RoundStatus};
 use crate::generate_cookie;
 
 use super::*;
-
-impl From<Division> for sea_orm_active_enums::Division {
-    fn from(division: Division) -> Self {
-        match division {
-            Division::MPO => sea_orm_active_enums::Division::Mpo,
-            Division::FPO => sea_orm_active_enums::Division::Fpo,
-            Division::Unknown => sea_orm_active_enums::Division::Mpo,
-        }
-    }
-}
-
-impl From<&Division> for sea_orm_active_enums::Division {
-    fn from(division: &Division) -> Self {
-        match division {
-            Division::MPO => sea_orm_active_enums::Division::Mpo,
-            Division::FPO => sea_orm_active_enums::Division::Fpo,
-            Division::Unknown => sea_orm_active_enums::Division::Mpo,
-        }
-    }
-}
-
-impl From<sea_orm_active_enums::Division> for Division {
-    fn from(division: sea_orm_active_enums::Division) -> Self {
-        match division {
-            sea_orm_active_enums::Division::Mpo => Division::MPO,
-            sea_orm_active_enums::Division::Fpo => Division::FPO,
-        }
-    }
-}
-
-impl<'r> FromParam<'r> for Division {
-    type Error = std::convert::Infallible;
-
-    fn from_param(param: &'r str) -> Result<Self, Self::Error> {
-        Ok(Division::from(param))
-    }
-}
-
-impl From<&str> for Division {
-    fn from(division: &str) -> Division {
-        match division {
-            "MPO" => Division::MPO,
-            "FPO" => Division::FPO,
-            _ => {
-                warn!("Unknown division, defaulting to MPO");
-                Division::MPO
-            }
-        }
-    }
-}
-
-impl Display for Division {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let str = match self {
-            Division::MPO => "MPO".to_string(),
-            Division::FPO => "FPO".to_string(),
-            Division::Unknown => {
-                warn!("Unknown division, defaulting to MPO");
-                "MPO".to_string()
-            }
-        };
-        write!(f, "{}", str)
-    }
-}
 
 impl UserLogin {
     pub async fn insert<'a>(
@@ -136,6 +70,7 @@ impl UserScore {
 
 impl CreateTournament {
     pub async fn insert(&self, db: &DatabaseConnection, owner_id: i32) -> Result<(), GenericError> {
+        let divisions = crate::divisions::checked(&self.divisions)?;
         let tour = FantasyTournament::insert(self.clone().into_active_model(owner_id))
             .exec(db)
             .await
@@ -167,7 +102,7 @@ impl CreateTournament {
                 GenericError::UnknownError("Unable to insert user in fantasy tournament")
             }
         })?;
-        FantasyTournamentDivs::insert(self.divisions.clone(), db, tour.last_insert_id)
+        FantasyTournamentDivs::insert(divisions, db, tour.last_insert_id)
             .await
             .map_err(|e| match e.sql_err() {
                 Some(SqlErr::ForeignKeyConstraintViolation(_)) => {

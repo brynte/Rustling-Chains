@@ -3,7 +3,7 @@
 
 use crate::api::{Api, Load};
 use crate::background::Work;
-use crate::types::{Calendar, Level, UpcomingEvent};
+use crate::types::{Calendar, Division, Level, UpcomingEvent};
 use crate::widgets;
 use chrono::NaiveDate;
 use egui::Ui;
@@ -179,6 +179,10 @@ struct Connect {
 #[derive(Default)]
 pub struct EventPicker {
     connect: Option<Connect>,
+    /// Those of the tournament, which decide what is shown at first.
+    divisions: Option<Load<Vec<Division>>>,
+    /// Whether to show events without pro divisions.
+    amateurs: bool,
     /// Finds events in all tiers.
     search: String,
     level: Option<Level>,
@@ -241,7 +245,18 @@ impl EventPicker {
     }
 
     /// Fetches the list, and again now and then while the server is filling it.
-    pub fn poll(&mut self, ctx: &egui::Context, api: &Api) {
+    pub fn poll(&mut self, ctx: &egui::Context, api: &Api, tournament: Option<i32>) {
+        if let (None, Some(id)) = (&self.divisions, tournament) {
+            let path = format!("/fantasy-tournament/{id}/divisions");
+            self.divisions = Some(Load::new(api.get(&path)));
+        }
+        if let Some(divisions) = &mut self.divisions {
+            let waited = divisions.get().is_none();
+            divisions.poll(api);
+            if let (true, Some(d)) = (waited, divisions.ok()) {
+                self.amateurs = d.iter().any(|d| d.is_amateur());
+            }
+        }
         let now = ctx.input(|i| i.time);
         let Some(load) = &mut self.calendar else {
             self.calendar = Some(Load::new(api.get(LIST)));
@@ -318,6 +333,7 @@ impl EventPicker {
                     .hint_text("Name, place or PDGA number")
                     .desired_width(f32::INFINITY),
             );
+            ui.checkbox(&mut self.amateurs, "Also events for amateurs only");
             if !self.search.trim().is_empty() {
                 self.hits(ui, added);
                 return;
@@ -343,8 +359,9 @@ impl EventPicker {
                 if let Some(calendar) = &self.calendar {
                     let (area, region) = (&mut self.area, &mut self.region);
                     let (month, event) = (&mut self.month, &mut self.event);
+                    let amateurs = self.amateurs;
                     widgets::loaded(ui, calendar, |ui, c| {
-                        list(ui, c, level, added, area, region, month, event);
+                        list(ui, c, level, amateurs, added, area, region, month, event);
                     });
                 }
             }
@@ -407,9 +424,13 @@ impl EventPicker {
         self.event = None;
         let Some(calendar) = &self.calendar else { return };
         let words: Vec<String> = self.search.split_whitespace().map(plain).collect();
-        let mut chosen = None;
+        let (mut chosen, amateurs) = (None, self.amateurs);
         widgets::loaded(ui, calendar, |ui, c| {
-            let hits: Vec<_> = c.events.iter().filter(|e| matches(e, &words)).collect();
+            let hits: Vec<_> = c
+                .events
+                .iter()
+                .filter(|e| (amateurs || !e.amateur) && matches(e, &words))
+                .collect();
             if c.fetching {
                 ui.horizontal(|ui| {
                     ui.spinner();
@@ -488,6 +509,7 @@ fn list(
     ui: &mut Ui,
     calendar: &Calendar,
     level: Level,
+    amateurs: bool,
     added: &[i32],
     area: &mut Area,
     region: &mut Option<String>,
@@ -497,7 +519,7 @@ fn list(
     let events: Vec<&UpcomingEvent> = calendar
         .events
         .iter()
-        .filter(|e| e.level == level && !added.contains(&(e.id as i32)))
+        .filter(|e| e.level == level && (amateurs || !e.amateur) && !added.contains(&(e.id as i32)))
         .collect();
 
     ui.label("Area");
@@ -660,6 +682,7 @@ mod tests {
                 city: String::new(),
                 region: None,
                 country: String::new(),
+                amateur: false,
             };
             assert_eq!(event.month(), expected, "{dates}");
         }
@@ -676,6 +699,7 @@ mod tests {
             city: "Stockholm".into(),
             region: None,
             country: "Sweden".into(),
+            amateur: false,
         };
         let finds = |search: &str| {
             let words: Vec<String> = search.split_whitespace().map(plain).collect();

@@ -37,7 +37,7 @@ const TABS: [(Tab, &str); 4] = [
 #[derive(Clone, Copy, PartialEq)]
 enum Confirm {
     /// Pick or put up this player.
-    Choose(i32),
+    Choose(i32, Division),
     Cancel,
 }
 
@@ -291,7 +291,7 @@ impl DraftPage {
             .submit
             .error
             .as_ref()
-            .filter(|_| !matches!(self.confirm, Some(Confirm::Choose(_))))
+            .filter(|_| !matches!(self.confirm, Some(Confirm::Choose(..))))
         {
             widgets::error(ui, e);
         }
@@ -641,7 +641,7 @@ impl DraftPage {
                     if ui.add(widgets::primary_button(text)).clicked() {
                         self.submit.error = None;
                         self.first_bid = 1;
-                        self.confirm = Some(Confirm::Choose(p.pdga_number));
+                        self.confirm = Some(Confirm::Choose(p.pdga_number, p.division));
                     }
                 }
                 let star = if wished { "★" } else { "☆" };
@@ -683,13 +683,16 @@ impl DraftPage {
             ui.label("Add players with ☆.");
             return;
         }
+        let divisions = self.divisions();
         let (mut swap, mut remove) = (None, None);
         let count = self.wishes.len();
         for (i, number) in self.wishes.clone().into_iter().enumerate() {
-            let known = self
-                .players
-                .ok()
-                .and_then(|all| all.iter().find(|p| p.pdga_number == number));
+            let known = self.players.ok().and_then(|all| {
+                // Whoever plays in several divisions is there once for each
+                let mut same = all.iter().filter(|p| p.pdga_number == number);
+                let open = same.clone().find(|p| self.may_choose(cx, d, number, p.division));
+                open.or_else(|| same.find(|p| divisions.contains(&p.division)))
+            });
             let Some(p) = known.cloned() else { continue };
             let gone = d.is_some_and(|d| d.is_gone(number, p.division));
             let taken = d.and_then(|d| d.taken_by(number, cx.me));
@@ -712,7 +715,7 @@ impl DraftPage {
                     if ui.add(widgets::primary_button(text)).clicked() {
                         self.submit.error = None;
                         self.first_bid = 1;
-                        self.confirm = Some(Confirm::Choose(number));
+                        self.confirm = Some(Confirm::Choose(number, p.division));
                     }
                 }
             });
@@ -798,12 +801,12 @@ impl DraftPage {
                     self.confirm = None;
                 }
             }
-            Confirm::Choose(number) => {
+            Confirm::Choose(number, division) => {
                 // The time may have run out, or someone may have been faster
-                let player = self
-                    .players
-                    .ok()
-                    .and_then(|all| all.iter().find(|p| p.pdga_number == number));
+                let player = self.players.ok().and_then(|all| {
+                    all.iter()
+                        .find(|p| p.pdga_number == number && p.division == division)
+                });
                 let (Some(player), true) = (player, d.on_clock == Some(cx.me)) else {
                     self.confirm = None;
                     return;
@@ -856,6 +859,7 @@ impl DraftPage {
                 if send {
                     let body = json!({
                         "pdga_number": number,
+                        "division": division,
                         "roster": self.roster,
                         "bid": auction.then_some(self.first_bid),
                     });
@@ -968,7 +972,7 @@ fn player_row(
                     portrait(ui, api, p.pdga_number, 40.0);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.push_id(p.pdga_number, buttons);
+                    ui.push_id((p.pdga_number, p.division), buttons);
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         let mut name = RichText::new(&p.name).strong();

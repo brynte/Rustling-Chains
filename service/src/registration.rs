@@ -2,6 +2,8 @@
 
 use crate::admin::{begin, commit, db_error};
 use crate::calendar::{client, polite};
+use crate::divisions::of_tournaments;
+use crate::dto::Division;
 use crate::error::GenericError;
 use crate::pool::PoolPlayer;
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
@@ -17,7 +19,7 @@ use sea_orm::sea_query::OnConflict;
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 type Result<T> = std::result::Result<T, GenericError>;
 
@@ -30,25 +32,47 @@ const EVERY: std::time::Duration = std::time::Duration::from_secs(10 * 60);
 lazy_static! {
     static ref DIVISION: Regex = Regex::new(r#"<h3 class="division" id="([^"]*)""#).unwrap();
     static ref PLAYER: Regex = Regex::new(r#"id="player-details-(\d+)""#).unwrap();
+    static ref NAME: Regex = Regex::new(r#"<a href="/player/(\d+)"[^>]*>([^<]*)</a>"#).unwrap();
+    static ref RATING: Regex =
+        Regex::new(r#"<td class="pdga-number">(\d+)</td><td[^>]*class="player-rating[^>]*>(\d+)<"#).unwrap();
 }
 
-/// The PDGA numbers under MPO and FPO.
-fn registered(page: &str) -> BTreeSet<i32> {
+#[derive(Debug, PartialEq)]
+struct Entry {
+    division: Division,
+    name: Option<String>,
+    rating: Option<i32>,
+}
+
+/// By PDGA number, those in divisions that can be used.
+fn registered(page: &str) -> BTreeMap<i32, Entry> {
     let starts: Vec<(usize, &str)> = DIVISION
         .captures_iter(page)
         .filter_map(|c| Some((c.get(0)?.start(), c.get(1)?.as_str())))
         .collect();
-    let mut all = BTreeSet::new();
+    let mut all = BTreeMap::new();
     for (i, (from, name)) in starts.iter().enumerate() {
-        if !["MPO", "FPO"].contains(name) {
+        let division = Division::from(*name);
+        if division == Division::Unknown {
             continue;
         }
-        let to = starts.get(i + 1).map_or(page.len(), |s| s.0);
-        all.extend(
-            PLAYER
-                .captures_iter(&page[*from..to])
-                .filter_map(|c| c[1].parse::<i32>().ok()),
-        );
+        let part = &page[*from..starts.get(i + 1).map_or(page.len(), |s| s.0)];
+        let number = |c: &regex::Captures| c[1].parse::<i32>().ok();
+        let names: HashMap<i32, String> = NAME
+            .captures_iter(part)
+            .filter_map(|c| Some((number(&c)?, crate::calendar::text(&c[2]))))
+            .collect();
+        let ratings: HashMap<i32, i32> = RATING
+            .captures_iter(part)
+            .filter_map(|c| Some((number(&c)?, c[2].parse().ok()?)))
+            .collect();
+        for n in PLAYER.captures_iter(part).filter_map(|c| number(&c)) {
+            all.entry(n).or_insert(Entry {
+                division,
+                name: names.get(&n).cloned(),
+                rating: ratings.get(&n).copied(),
+            });
+        }
     }
     all
 }
@@ -109,7 +133,7 @@ async fn update(db: &DatabaseConnection) -> Result<()> {
     Ok(())
 }
 
-async fn fetch(id: i32) -> std::result::Result<BTreeSet<i32>, String> {
+async fn fetch(id: i32) -> std::result::Result<BTreeMap<i32, Entry>, String> {
     let page = client()?
         .get(format!("https://www.pdga.com/tour/event/{id}"))
         .send()
@@ -122,17 +146,27 @@ async fn fetch(id: i32) -> std::result::Result<BTreeSet<i32>, String> {
     Ok(registered(&page))
 }
 
-async fn save(db: &DatabaseConnection, id: i32, players: BTreeSet<i32>) -> Result<()> {
+async fn save(db: &DatabaseConnection, id: i32, players: BTreeMap<i32, Entry>) -> Result<()> {
     let txn = begin(db).await?;
+    // They can be picked, also those who are not in the big events
+    crate::pool::add_registered(
+        &txn,
+        players
+            .iter()
+            .filter_map(|(n, e)| Some((*n, e.division, e.name.as_deref()?, e.rating)))
+            .collect(),
+    )
+    .await?;
     registration::Entity::delete_many()
         .filter(registration::Column::CompetitionId.eq(id))
         .exec(&txn)
         .await
         .map_err(db_error)?;
     if !players.is_empty() {
-        registration::Entity::insert_many(players.into_iter().map(|p| registration::ActiveModel {
+        registration::Entity::insert_many(players.into_iter().map(|(n, e)| registration::ActiveModel {
             competition_id: Set(id),
-            pdga_number: Set(p),
+            pdga_number: Set(n),
+            division: Set(e.division.into()),
         }))
         .exec_without_returning(&txn)
         .await
@@ -160,8 +194,54 @@ pub struct Registered {
     pub start_date: NaiveDate,
     /// False when PDGA has no list of players yet, so that nothing can be said
     pub known: bool,
-    /// PDGA numbers
-    pub players: Vec<i32>,
+    /// Those in the tournament's divisions
+    pub players: Vec<InDivision>,
+}
+
+#[derive(Serialize, JsonSchema, Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct InDivision {
+    pub pdga_number: i32,
+    pub division: Division,
+}
+
+impl Registered {
+    pub fn has(&self, pdga_number: i32, division: Division) -> bool {
+        self.players.contains(&InDivision {
+            pdga_number,
+            division,
+        })
+    }
+}
+
+/// Those on PDGA's lists and start lists, by competition.
+async fn lists(
+    db: &impl ConnectionTrait,
+    competitions: Vec<i32>,
+) -> Result<HashMap<i32, HashSet<InDivision>>> {
+    let mut lists: HashMap<i32, HashSet<InDivision>> = HashMap::new();
+    for r in registration::Entity::find()
+        .filter(registration::Column::CompetitionId.is_in(competitions.clone()))
+        .all(db)
+        .await
+        .map_err(db_error)?
+    {
+        lists.entry(r.competition_id).or_default().insert(InDivision {
+            pdga_number: r.pdga_number,
+            division: r.division.into(),
+        });
+    }
+    for p in player_in_competition::Entity::find()
+        .filter(player_in_competition::Column::CompetitionId.is_in(competitions))
+        .all(db)
+        .await
+        .map_err(db_error)?
+    {
+        lists.entry(p.competition_id).or_default().insert(InDivision {
+            pdga_number: p.pdga_number,
+            division: p.division.into(),
+        });
+    }
+    Ok(lists)
 }
 
 /// How likely a player is to be in a competition, given how often they play. The
@@ -198,35 +278,37 @@ pub async fn fill_in(db: &impl ConnectionTrait, tournament_id: i32, pool: &mut [
     if coming.is_empty() {
         return Ok(());
     }
-    let mut lists: HashMap<i32, HashSet<i32>> = HashMap::new();
-    let coming_ids: Vec<i32> = coming.iter().map(|c| c.id).collect();
-    for r in registration::Entity::find()
-        .filter(registration::Column::CompetitionId.is_in(coming_ids.clone()))
-        .all(db)
-        .await
-        .map_err(db_error)?
-    {
-        lists.entry(r.competition_id).or_default().insert(r.pdga_number);
-    }
-    for p in player_in_competition::Entity::find()
-        .filter(player_in_competition::Column::CompetitionId.is_in(coming_ids))
-        .all(db)
-        .await
-        .map_err(db_error)?
-    {
-        lists.entry(p.competition_id).or_default().insert(p.pdga_number);
-    }
+    let lists = lists(db, coming.iter().map(|c| c.id).collect()).await?;
+    // Whether each of them says something about a division, and is about full
+    let mut about: HashMap<Division, Vec<(Option<&HashSet<InDivision>>, bool)>> = HashMap::new();
     for p in pool {
-        let sum: f32 = coming
+        let about = about.entry(p.division).or_insert_with(|| {
+            coming
+                .iter()
+                .map(|c| {
+                    let filled = c.start_date <= today + Days::new(DAYS_FILLED);
+                    // Long before, nobody may have registered in the division yet
+                    let list = lists
+                        .get(&c.id)
+                        .filter(|l| filled || l.iter().any(|r| r.division == p.division));
+                    (list, filled)
+                })
+                .collect()
+        });
+        let who = InDivision {
+            pdga_number: p.pdga_number,
+            division: p.division,
+        };
+        let sum: f32 = about
             .iter()
-            .map(|c| {
-                let on_list = lists.get(&c.id).map(|l| l.contains(&p.pdga_number));
-                likely(on_list, c.start_date <= today + Days::new(DAYS_FILLED), p.plays)
-            })
+            .map(|(list, filled)| likely(list.map(|l| l.contains(&who)), *filled, p.plays))
             .sum();
         p.plays = sum / coming.len() as f32;
-        p.lists = lists.len();
-        p.registered = lists.values().filter(|l| l.contains(&p.pdga_number)).count();
+        p.lists = about.iter().filter(|(list, _)| list.is_some()).count();
+        p.registered = about
+            .iter()
+            .filter(|(list, _)| list.is_some_and(|l| l.contains(&who)))
+            .count();
     }
     Ok(())
 }
@@ -253,30 +335,21 @@ pub async fn for_next(db: &impl ConnectionTrait, tournament_id: i32) -> Result<O
     else {
         return Ok(None);
     };
-    let mut players: BTreeSet<i32> = registration::Entity::find()
-        .filter(registration::Column::CompetitionId.eq(next.id))
-        .all(db)
-        .await
-        .map_err(db_error)?
+    let divisions = of_tournaments(db, vec![tournament_id]).await?;
+    let mut players: Vec<InDivision> = lists(db, vec![next.id])
+        .await?
+        .remove(&next.id)
+        .unwrap_or_default()
         .into_iter()
-        .map(|r| r.pdga_number)
+        .filter(|p| divisions.contains(&p.division))
         .collect();
-    // The start list, which comes shortly before
-    players.extend(
-        player_in_competition::Entity::find()
-            .filter(player_in_competition::Column::CompetitionId.eq(next.id))
-            .all(db)
-            .await
-            .map_err(db_error)?
-            .into_iter()
-            .map(|p| p.pdga_number),
-    );
+    players.sort_unstable();
     Ok(Some(Registered {
         competition_id: next.id,
         competition: next.name.trim().to_owned(),
         start_date: next.start_date,
         known: !players.is_empty() && next.start_date <= Utc::now().date_naive() + Days::new(DAYS_FILLED),
-        players: players.into_iter().collect(),
+        players,
     }))
 }
 
@@ -286,11 +359,28 @@ mod tests {
 
     #[test]
     fn reads_the_page() {
-        let page = r#"<h3 class="division" id="MPO">MPO</h3><span id="player-details-27171"> A </span>
+        let page = r##"<h3 class="division" id="MPO">MPO</h3><span id="player-details-27171"> A </span>
             <span id="player-details-44512"> B </span><h3 class="division" id="MP40">MP40</h3>
-            <span id="player-details-5"> C </span><h3 class="division" id="FPO">FPO</h3>
-            <span id="player-details-81351"> D </span>"#;
-        assert_eq!(registered(page), BTreeSet::from([27171, 44512, 81351]));
+            <span id="player-details-5"> C </span><h3 class="division" id="MJ18">MJ18</h3>
+            <span id="player-details-6"> D </span><tr class="odd"><td class="player"><a href="/player/5"
+            class="tooltip">Not here</a></td></tr>
+            <h3 class="division" id="FPO">FPO</h3><span id="player-details-81351"> E </span>
+            <tr class="odd"><td class="player"><a href="/player/81351" class="tooltip"
+            data-tooltip-content="#player-details-81351">Eva O&#039;Ek</a></td><td class="pdga-number">81351</td><td
+            title="propagator" class="player-rating propagator">963</td></tr>"##;
+        let found = registered(page);
+        assert_eq!(
+            found.iter().map(|(n, e)| (*n, e.division)).collect::<Vec<_>>(),
+            [
+                (5, Division::MP40),
+                (27171, Division::MPO),
+                (44512, Division::MPO),
+                (81351, Division::FPO)
+            ]
+        );
+        assert_eq!(found[&5].name, None);
+        assert_eq!(found[&81351].name.as_deref(), Some("Eva O'Ek"));
+        assert_eq!(found[&81351].rating, Some(963));
         assert!(registered("<div class=\"leaderboard singles mode-reg\"></div>").is_empty());
     }
 

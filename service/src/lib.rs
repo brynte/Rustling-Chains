@@ -6,6 +6,7 @@ pub mod chat;
 pub mod competition_list;
 pub mod dates;
 pub mod deals;
+pub mod divisions;
 pub mod draft;
 pub mod draft_plan;
 pub mod draft_rules;

@@ -256,32 +256,35 @@ impl CompetitionInfo {
         let lineups = crate::lineup::lock(db, id, self.competition_id as i32, &rules).await?;
         let holes = self.hole_counts();
 
-        // The placement, and how many share it
-        let mut played: HashMap<i32, (u32, u32)> = HashMap::new();
+        // The placement, and how many share it. Only the division that somebody was
+        // picked in counts
+        let mut played: HashMap<(i32, Division), (u32, u32)> = HashMap::new();
         for p in self.get_current_player_scores()? {
             played
-                .entry(p.pdga_number as i32)
+                .entry((p.pdga_number as i32, p.division))
                 .or_insert((u32::from(p.placement), p.tied_with()));
         }
         if scoring.holes.is_some() {
             // Those who missed the cut keep what their holes gave
-            for player in holes.keys() {
-                played.entry(*player).or_insert((0, 0));
+            for p in self.rounds.iter().flat_map(|r| &r.players) {
+                if !p.holes.is_empty() {
+                    played.entry((p.pdga_number as i32, p.division)).or_insert((0, 0));
+                }
             }
         }
 
-        let mut groups: BTreeMap<(i32, Option<String>), Vec<fantasy_pick::Model>> = BTreeMap::new();
+        let mut groups: BTreeMap<(i32, Option<Division>), Vec<fantasy_pick::Model>> = BTreeMap::new();
         for pick in fantasy_pick::Entity::find()
             .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
             .all(db)
             .await
             .map_err(|_| GenericError::UnknownError("Unable to read the picks"))?
         {
-            if played.contains_key(&pick.player) {
+            let division = Division::from(pick.division.clone());
+            if played.contains_key(&(pick.player, division)) {
                 // Those who share slots are looked at together
-                let division =
-                    (!tournament.shared_slots).then(|| Division::from(pick.division.clone()).to_string());
-                groups.entry((pick.user, division)).or_default().push(pick);
+                let group = (!tournament.shared_slots).then_some(division);
+                groups.entry((pick.user, group)).or_default().push(pick);
             }
         }
 
@@ -290,7 +293,7 @@ impl CompetitionInfo {
             let lineup = lineups.get(&user).copied().unwrap_or_default();
             let amount = picks.len() as i32;
             for pick in picks {
-                let (placement, tied_with) = played[&pick.player];
+                let (placement, tied_with) = played[&(pick.player, pick.division.clone().into())];
                 let multiplier = lineup.multiplier(pick.player, &rules);
                 scores.push(UserScore {
                     user,

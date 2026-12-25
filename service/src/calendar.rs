@@ -43,6 +43,9 @@ pub struct UpcomingEvent {
     /// State or province, when PDGA gives one
     pub region: Option<String>,
     pub country: String,
+    /// Has no pro divisions
+    #[serde(default)]
+    pub amateur: bool,
 }
 
 #[derive(Serialize, JsonSchema, Clone, Debug, Default)]
@@ -173,8 +176,9 @@ pub(crate) async fn polite() {
     *last = Some(tokio::time::Instant::now());
 }
 
-/// The numbers of the majors and elite events that started in the last year.
-pub(crate) async fn past_big_events() -> Result<Vec<u32>, String> {
+/// The numbers of the majors and elite events that started in the last year, and
+/// whether they were for amateurs only.
+pub(crate) async fn past_big_events() -> Result<Vec<(u32, bool)>, String> {
     let today = Utc::now().date_naive();
     let client = client()?;
     let mut events = Vec::new();
@@ -202,7 +206,7 @@ pub(crate) async fn past_big_events() -> Result<Vec<u32>, String> {
                 .into_iter()
                 // Pairs are listed as one player
                 .filter(|e| !e.name.to_lowercase().contains("doubles"))
-                .map(|e| e.id),
+                .map(|e| (e.id, e.amateur)),
         );
         page += 1;
         if page > last_page(&html) || page >= MAX_PAGES {
@@ -276,10 +280,7 @@ fn parse(html: &str) -> Vec<UpcomingEvent> {
                     .find(|c| &c[1] == name)
                     .map(|c| text(&c[2]))
             };
-            // Events for amateurs only have neither MPO nor FPO
-            if cell("Classification")? == "Am" {
-                return None;
-            }
+            let amateur = cell("Classification")? == "Am";
             let name = cell("OfficialName")?;
             let location = cell("Location")?;
             let mut place: Vec<&str> = location
@@ -297,6 +298,7 @@ fn parse(html: &str) -> Vec<UpcomingEvent> {
                 city: place.join(", "),
                 country,
                 name,
+                amateur,
             })
         })
         .collect()
@@ -321,7 +323,7 @@ fn level(tier: &str, name: &str) -> Option<CompetitionLevel> {
 }
 
 /// The words of a piece of HTML.
-fn text(html: &str) -> String {
+pub(crate) fn text(html: &str) -> String {
     let plain = TAG
         .replace_all(html, "")
         .replace("&lt;", "<")
@@ -377,16 +379,20 @@ mod tests {
         ]
         .concat();
         let events = parse(&html);
-        assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 3, 4]);
+        assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        assert_eq!(
+            events.iter().map(|e| e.amateur).collect::<Vec<_>>(),
+            [false, true, false, false]
+        );
         assert_eq!(events[0].name, "Bob's A & B");
         assert_eq!(events[0].city, "Estero");
         assert_eq!(events[0].region.as_deref(), Some("Florida"));
         assert_eq!(events[0].country, "United States");
         assert_eq!(events[0].dates, "June 4 - 6, 2027");
-        assert_eq!(events[1].region, None);
-        assert_eq!(events[1].country, "Sweden");
+        assert_eq!(events[2].region, None);
+        assert_eq!(events[2].country, "Sweden");
         assert_eq!(events[0].level, CompetitionLevel::ATier);
-        assert_eq!(events[2].level, CompetitionLevel::Jomez);
+        assert_eq!(events[3].level, CompetitionLevel::Jomez);
     }
 
     #[test]

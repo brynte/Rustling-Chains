@@ -152,15 +152,18 @@ pub fn panel(ui: &mut Ui, status: &TournamentStatus) -> bool {
 
 /// For example "2 empty MPO slots and 1 empty FPO slot".
 fn slots(missing: &[Missing]) -> String {
-    missing
+    let all: Vec<String> = missing
         .iter()
         .map(|m| {
             let s = if m.empty == 1 { "" } else { "s" };
             let division = m.division.map_or(String::new(), |d| format!("{} ", d.label()));
             format!("{} empty {division}slot{s}", m.empty)
         })
-        .collect::<Vec<_>>()
-        .join(" and ")
+        .collect();
+    match all.split_last() {
+        Some((last, others)) if !others.is_empty() => format!("{} and {last}", others.join(", ")),
+        _ => all.concat(),
+    }
 }
 
 /// Warns about empty slots, if there are any. True when the button is clicked.

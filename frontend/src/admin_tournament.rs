@@ -56,7 +56,6 @@ impl AdminTournamentPage {
             {
                 widgets::muted(ui, &format!("Part of {}", main.name));
             }
-            let divisions: Vec<_> = t.divisions.iter().map(|d| d.label()).collect();
             widgets::muted(
                 ui,
                 &format!(
@@ -68,7 +67,7 @@ impl AdminTournamentPage {
                         t.shared_slots,
                         t.divisions.len()
                     ),
-                    divisions.join(" and ")
+                    crate::types::division_names(&t.divisions)
                 ),
             );
             ui.horizontal_wrapped(|ui| {

@@ -286,7 +286,7 @@ impl PicksPage {
                                     under += " · Captain";
                                 }
                                 if let Some(r) = registered.filter(|_| same) {
-                                    under += r.mark(pick.pdga_number);
+                                    under += r.mark(pick.pdga_number, pick.division);
                                 }
                                 ui.add(
                                     egui::Label::new(RichText::new(under).small().color(theme::MUTED))

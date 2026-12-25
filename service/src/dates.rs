@@ -23,9 +23,8 @@ async fn fill_in_missing(db: &DatabaseConnection) -> Result<(), DbErr> {
         .await?;
     for c in missing {
         polite().await;
-        match CompetitionInfo::from_web(c.id as u32).await {
-            Ok(info) => {
-                let end = info.end_date();
+        match CompetitionInfo::name_and_days(c.id as u32).await {
+            Ok((_, _, end)) => {
                 // An admin may have moved the start
                 if end >= c.start_date {
                     let mut c = c.into_active_model();

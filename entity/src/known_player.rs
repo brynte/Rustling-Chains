@@ -8,6 +8,8 @@ use super::sea_orm_active_enums::Division;
 pub struct Model {
     #[sea_orm(primary_key, auto_increment = false)]
     pub pdga_number: i32,
+    /// The same player can be in several
+    #[sea_orm(primary_key, auto_increment = false)]
     pub division: Division,
     pub rating: Option<i32>,
     pub updated_at: DateTimeWithTimeZone,

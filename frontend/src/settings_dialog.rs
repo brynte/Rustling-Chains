@@ -2,7 +2,7 @@
 
 use crate::api::{Load, Submit};
 use crate::roster_fields;
-use crate::types::{Division, Participant, TournamentSettings};
+use crate::types::{Participant, TournamentSettings};
 use crate::widgets::{self, Cx};
 use egui::Ui;
 
@@ -86,19 +86,7 @@ fn fields(
 ) {
     ui.label("Name");
     ui.add(widgets::field(&mut draft.name).desired_width(f32::INFINITY));
-    ui.horizontal(|ui| {
-        ui.label("Divisions");
-        for d in Division::ALL {
-            let mut on = draft.divisions.contains(&d);
-            if ui.checkbox(&mut on, d.label()).changed() {
-                // In a fixed order, so that off and on again is no change.
-                draft.divisions = Division::ALL
-                    .into_iter()
-                    .filter(|x| if *x == d { on } else { draft.divisions.contains(x) })
-                    .collect();
-            }
-        }
-    });
+    crate::division_fields::show(ui, &mut draft.divisions);
     roster_fields::show(
         ui,
         &mut draft.max_picks_per_user,
@@ -156,6 +144,7 @@ fn fields(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::types::Division;
 
     #[test]
     fn shrinking() {
@@ -165,7 +154,7 @@ mod tests {
             max_picks_per_user: 3,
             bench_size: 1,
             shared_slots: false,
-            divisions: Division::ALL.to_vec(),
+            divisions: Division::OPEN.to_vec(),
             remove_picks: false,
         };
         let with = |f: fn(&mut TournamentSettings)| {
