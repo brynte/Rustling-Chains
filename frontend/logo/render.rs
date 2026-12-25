@@ -1,4 +1,4 @@
-//! Draws the logo: a disc golf basket with rusty chains, as a screen print in a
+//! Draws the logo: a disc hitting the rusty chains of a basket, as a screen print in a
 //! few flat colours. The shapes and shadows come from a model in 3D.
 //!
 //! rustc -O render.rs -o /tmp/render && /tmp/render logo.png 1024 48
@@ -172,9 +172,62 @@ fn ring(out: &mut Vec<Wire>, radius: f32, y: f32, r: f32, kind: Kind) {
 }
 fn at(radius: f32, y: f32, angle: f32) -> V { V(radius * angle.sin(), y, radius * angle.cos()) }
 
+/// The disc, on its way in among the chains.
+struct Disc { middle: V, up: V, way: V, r: f32 }
+impl Disc {
+    fn new(small: bool) -> Disc {
+        Disc {
+            middle: V(-2.35, -3.75, 2.55),
+            up: V(-0.30, 0.80, 0.52).unit(),
+            way: V(0.88, 0.0, -0.47).unit(),
+            r: if small { 2.0 } else { 1.75 },
+        }
+    }
+    /// How far from the surface, and how far from the axis.
+    fn away(&self, p: V) -> (f32, f32) {
+        let q = p - self.middle;
+        let h = q.dot(self.up);
+        let out = (q - self.up * h).len();
+        let (a, b) = (out - (self.r - 0.2), h.abs() - 0.04);
+        (a.max(b).min(0.0) + (a.max(0.0).powi(2) + b.max(0.0).powi(2)).sqrt() - 0.2, out)
+    }
+    fn hit(&self, o: V, d: V) -> Option<(f32, V, f32)> {
+        let to = self.middle - o;
+        let mut t = (to.dot(d) - self.r - 0.1).max(0.0);
+        for _ in 0..90 {
+            let p = o + d * t;
+            let (far, out) = self.away(p);
+            if far < 0.002 {
+                let e = 0.004;
+                let g = |v: V| self.away(p + v).0 - far;
+                return Some((t, V(g(V(e, 0.0, 0.0)), g(V(0.0, e, 0.0)), g(V(0.0, 0.0, e))).unit(), out));
+            }
+            t += far;
+            if t > to.len() + self.r + 0.5 { break; }
+        }
+        None
+    }
+    /// Where a spot on a chain goes: ahead of the disc if that is in the way, and
+    /// a little to the side as the others rattle. `t` is how far down the chain.
+    fn push(&self, p: V, t: f32, swing: V, room: f32) -> V {
+        let q = p - self.middle;
+        let across = V(-self.way.2, 0.0, self.way.0);
+        let (ahead, side) = (q.dot(self.way), q.dot(across));
+        let r = self.r + room;
+        let hangs = smooth(0.0, 0.28, t) * smooth(1.0, 0.72, t);
+        let mut p = p + swing * ((t * 9.0).sin() * 0.45 + 0.8) * hangs;
+        if side.abs() < r && ahead > -r {
+            let needed = ((r * r - side * side).sqrt() - ahead).max(0.0);
+            p = p + self.way * (needed * smooth(3.3, 0.45, q.1.abs()) * hangs.max(smooth(1.2, 0.3, q.1.abs())));
+        }
+        p
+    }
+}
+
 /// Links along a curve of (distance from the pole, height). Every link is
 /// as rusty as chance has it: some new, some spotted and some far gone.
-fn chain(out: &mut Vec<Wire>, rng: &mut Rng, angle: f32, curve: &[(f32, f32)], size: f32) {
+fn chain(out: &mut Vec<Wire>, rng: &mut Rng, angle: f32, curve: &[(f32, f32)], size: f32, disc: &Disc) {
+    let swing = V(rng.f() * 0.55 + 0.1, 0.0, rng.f() * 0.5 - 0.35);
     let fine: Vec<V> = (0..=300)
         .map(|i| {
             // Catmull-Rom through the points
@@ -186,7 +239,8 @@ fn chain(out: &mut Vec<Wire>, rng: &mut Rng, angle: f32, curve: &[(f32, f32)], s
             let c = |p: f32, q: f32, r: f32, s: f32| {
                 q + 0.5 * f * (r - p + f * (2.0 * p - 5.0 * q + 4.0 * r - s + f * (3.0 * (q - r) + s - p)))
             };
-            at(c(p.0, q.0, r.0, s.0), c(p.1, q.1, r.1, s.1), angle)
+            let hanging = at(c(p.0, q.0, r.0, s.0), c(p.1, q.1, r.1, s.1), angle);
+            disc.push(hanging, i as f32 / 300.0, swing, 0.2 * size)
         })
         .collect();
     let (long, wide, wire) = (0.54 * size, 0.33 * size, 0.062 * size);
@@ -196,7 +250,7 @@ fn chain(out: &mut Vec<Wire>, rng: &mut Rng, angle: f32, curve: &[(f32, f32)], s
         walked += (p[1] - p[0]).len();
         if walked < next { continue; }
         next += pitch;
-        let shake = V(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 0.16;
+        let shake = V(rng.f() - 0.5, rng.f() - 0.5, rng.f() - 0.5) * 0.34;
         let along = ((p[1] - p[0]).unit() + shake).unit();
         let (u, v) = along.across();
         turn += PI / 2.0 + (rng.f() - 0.5) * 0.45;
@@ -219,7 +273,7 @@ fn chain(out: &mut Vec<Wire>, rng: &mut Rng, angle: f32, curve: &[(f32, f32)], s
     }
 }
 
-fn basket(small: bool) -> Vec<Wire> {
+fn basket(small: bool, disc: &Disc) -> Vec<Wire> {
     let mut out = vec![];
     let mut rng = Rng(0x9e3779b97f4a7c15);
     let thick = if small { 2.6 } else { 1.75 };
@@ -246,7 +300,7 @@ fn basket(small: bool) -> Vec<Wire> {
         for i in 0..*count {
             let wobble = if row == 0 { 0.0 } else { 0.1 };
             let a = TAU * (i as f32 + 0.5) / *count as f32 + (rng.f() - 0.5) * wobble;
-            chain(&mut out, &mut rng, a, curve, size);
+            chain(&mut out, &mut rng, a, curve, size, disc);
         }
     }
     if !small { ring(&mut out, 0.38, -8.05, 0.06, Rust); }
@@ -273,11 +327,26 @@ fn basket(small: bool) -> Vec<Wire> {
 }
 
 const GROUND: V = V(27.0, 46.0, 38.0);
-/// From light to shade.
-const STEEL: [V; 3] = [V(244.0, 234.0, 211.0), V(203.0, 196.0, 174.0), V(134.0, 143.0, 129.0)];
-const RUST: [V; 3] = [V(232.0, 132.0, 58.0), V(205.0, 88.0, 36.0), V(138.0, 58.0, 32.0)];
-const STEEL_BEHIND: [V; 2] = [V(112.0, 128.0, 115.0), V(72.0, 91.0, 80.0)];
-const RUST_BEHIND: [V; 2] = [V(130.0, 63.0, 35.0), V(88.0, 48.0, 32.0)];
+/// In light and in shade.
+const STEEL: [V; 2] = [V(240.0, 229.0, 204.0), V(168.0, 170.0, 152.0)];
+const DISC: [V; 2] = [V(120.0, 190.0, 196.0), V(62.0, 126.0, 138.0)];
+const STEEL_BEHIND: V = V(104.0, 121.0, 109.0);
+/// From fresh to old rust: ochre, orange, red and brown.
+const RUST: [[V; 2]; 4] = [
+    [V(233.0, 165.0, 69.0), V(184.0, 112.0, 42.0)],
+    [V(222.0, 110.0, 44.0), V(165.0, 70.0, 32.0)],
+    [V(180.0, 66.0, 36.0), V(124.0, 44.0, 30.0)],
+    [V(122.0, 56.0, 36.0), V(84.0, 40.0, 30.0)],
+];
+
+/// How old the rust is at a spot, as a step in RUST.
+fn age(w: &Wire, p: V, small: bool) -> usize {
+    // In patches, and different from link to link
+    let own = if w.kind == Kind::Rust { (w.seed - 0.5) * 0.42 } else { 0.0 };
+    let q = p * if small { 1.2 } else { 2.4 } + V(9.0, w.seed * 23.0, 4.0);
+    let x = (noise(q) * 0.7 + noise(q * 2.3) * 0.3) + own;
+    if x < 0.36 { 0 } else if x < 0.53 { 1 } else if x < 0.67 { 2 } else { 3 }
+}
 
 fn rusty(w: &Wire, p: V) -> bool {
     match w.kind {
@@ -289,8 +358,19 @@ fn rusty(w: &Wire, p: V) -> bool {
 }
 
 /// The colour of a spot: one of the inks, or the ground where it is in shadow.
-fn ink(scene: &Scene, eye: V, d: V, small: bool) -> V {
-    let Some((t, y, w)) = scene.hit(eye, d) else { return GROUND };
+fn ink(scene: &Scene, disc: &Disc, eye: V, d: V, small: bool) -> V {
+    let hit = scene.hit(eye, d);
+    let light = V(-0.62, 0.42, 0.66).unit();
+    if let Some((t, n, out)) = disc.hit(eye, d) {
+        if hit.is_none_or(|h| t < h.0) {
+            let from = out / disc.r;
+            if -d.dot(n) < 0.16 { return GROUND; }
+            let shadow = scene.hit(eye + d * t + n * 0.03, light).is_some_and(|h| h.0 < 2.0);
+            let groove = !small && from > 0.74 && from < 0.775;
+            return DISC[if shadow || groove || n.dot(disc.up) < 0.5 { 1 } else { 0 }];
+        }
+    }
+    let Some((t, y, w)) = hit else { return GROUND };
     let p = eye + d * t;
     let tangent = w.ta.mix(w.tb, y).unit();
     let raw = (p - w.a.mix(w.b, y)).unit();
@@ -299,19 +379,19 @@ fn ink(scene: &Scene, eye: V, d: V, small: bool) -> V {
     // (measured across the wire, as those that lead away from the eye have no edge)
     let across = (d - tangent * d.dot(tangent)).unit();
     if -across.dot(n) < if small { 0.30 } else { 0.36 } { return GROUND; }
-    let light = V(-0.62, 0.42, 0.66).unit();
     let uneven = (noise(p * 2.6) - 0.5) * 0.22;
     let mut tone = n.dot(light) + uneven;
     if tone < -0.22 { return GROUND; }
     if let Some((far, _, _)) = scene.hit(p + raw * 0.02, light) {
         if far < 0.7 && !small && w.kind != Kind::Pole { tone = tone.min(0.1); }
     }
-    let rust = rusty(w, p);
-    if p.2 < -0.45 {
-        return if rust { RUST_BEHIND } else { STEEL_BEHIND }[usize::from(tone < 0.3)];
+    let shade = usize::from(tone < 0.2);
+    match (rusty(w, p), p.2 < -0.45) {
+        (true, false) => RUST[age(w, p, small)][shade],
+        (true, true) => RUST[age(w, p, small)][1].mix(GROUND, 0.38),
+        (false, false) => STEEL[shade],
+        (false, true) => STEEL_BEHIND,
     }
-    let step = if tone > 0.66 { 0 } else if tone > 0.2 { 1 } else { 2 };
-    if rust { RUST[step] } else { STEEL[step] }
 }
 
 /// An uncompressed PNG.
@@ -360,7 +440,8 @@ fn main() {
     let (size, samples): (usize, usize) = (args[2].parse().unwrap(), args[3].parse().unwrap());
     let small = args.get(4).is_some_and(|a| a == "small");
     let square = args.get(4).is_some_and(|a| a == "square");
-    let wires = basket(small);
+    let disc = Disc::new(small);
+    let wires = basket(small, &disc);
     // The camera is a little above
     let middle = V(0.0, -4.75, 0.0);
     let back = V(0.0, 0.17, 1.0).unit();
@@ -385,7 +466,7 @@ fn main() {
                         let px = ((x as f32 + rng.f()) / size as f32 * 2.0 - 1.0) * half;
                         let py = (1.0 - (y as f32 + rng.f()) / size as f32 * 2.0) * half;
                         if !square && (px * px + py * py).sqrt() > reach { continue; }
-                        sum = sum + ink(&scene, eye, (right * px + up * py - back * far).unit(), small);
+                        sum = sum + ink(&scene, &disc, eye, (right * px + up * py - back * far).unit(), small);
                         seen += 1.0;
                     }
                     if seen > 0.0 {
