@@ -31,7 +31,7 @@ async fn main() -> Result<(), rocket::Error> {
     });
 
     // Upcoming events to choose from when adding a competition
-    tokio::spawn(service::calendar::keep_updated());
+    tokio::spawn(async { service::calendar::keep_updated(api::get_db().await).await });
 
     // Tell participants about their trading windows and rosters
     tokio::spawn(async { service::notify::keep_running(api::get_db().await).await });

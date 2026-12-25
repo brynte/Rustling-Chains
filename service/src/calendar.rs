@@ -1,14 +1,17 @@
-//! Upcoming events, read from PDGA's public event search. The list is kept in
-//! memory and fetched in the background, one page at a time with the pause that
-//! PDGA's robots.txt asks for, so that nobody has to wait for it.
+//! Upcoming events, read from PDGA's public event search. The list is
+//! fetched in the background, one page at a time with the pause that PDGA's
+//! robots.txt asks for, and saved, so that nobody has to wait for it.
 
 use crate::dto::CompetitionLevel;
-use chrono::{Days, Utc};
+use chrono::{DateTime, Days, Utc};
+use entity::saved_calendar;
 use lazy_static::lazy_static;
 use regex::Regex;
 use rocket::{error, info};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
-use serde::Serialize;
+use sea_orm::sea_query::OnConflict;
+use sea_orm::{ActiveValue::Set, DatabaseConnection, EntityTrait};
+use serde::{Deserialize, Serialize};
 use std::sync::RwLock;
 use std::time::Duration;
 
@@ -29,7 +32,7 @@ const SEARCHES: [&[&str]; 5] = [
     &["L"],
 ];
 
-#[derive(Serialize, JsonSchema, Clone, Debug, PartialEq)]
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct UpcomingEvent {
     pub id: u32,
     pub name: String,
@@ -72,11 +75,30 @@ fn change(f: impl FnOnce(&mut Calendar)) {
 }
 
 /// Keeps the list up to date. Never returns.
-pub async fn keep_updated() {
+pub async fn keep_updated(db: DatabaseConnection) {
+    // What was fetched before a restart is shown at once, and is not fetched
+    // again before its time.
+    match saved(&db).await {
+        Ok(Some((events, fetched_at))) => {
+            info!("{} upcoming events saved {fetched_at}", events.len());
+            change(|c| {
+                *c = Calendar {
+                    events,
+                    ..Default::default()
+                }
+            });
+            tokio::time::sleep(time_left(fetched_at, Utc::now())).await;
+        }
+        Ok(None) => {}
+        Err(e) => error!("Unable to read the saved events: {e}"),
+    }
     loop {
         let wait = match fetch_all().await {
             Ok(events) => {
                 info!("{} upcoming events from PDGA", events.len());
+                if let Err(e) = save(&db, &events).await {
+                    error!("Unable to save the upcoming events: {e}");
+                }
                 change(|c| {
                     *c = Calendar {
                         events,
@@ -93,6 +115,43 @@ pub async fn keep_updated() {
         };
         tokio::time::sleep(wait).await;
     }
+}
+
+/// Until the list is to be fetched again.
+fn time_left(fetched_at: DateTime<Utc>, now: DateTime<Utc>) -> Duration {
+    let age = (now - fetched_at).to_std().unwrap_or_default();
+    REFRESH.saturating_sub(age)
+}
+
+async fn saved(db: &DatabaseConnection) -> Result<Option<(Vec<UpcomingEvent>, DateTime<Utc>)>, String> {
+    let row = saved_calendar::Entity::find_by_id(1)
+        .one(db)
+        .await
+        .map_err(|e| e.to_string())?;
+    row.map(|r| {
+        serde_json::from_str(&r.events)
+            .map(|events| (events, r.fetched_at.with_timezone(&Utc)))
+            .map_err(|e| e.to_string())
+    })
+    .transpose()
+}
+
+async fn save(db: &DatabaseConnection, events: &[UpcomingEvent]) -> Result<(), String> {
+    let row = saved_calendar::ActiveModel {
+        id: Set(1),
+        events: Set(serde_json::to_string(events).map_err(|e| e.to_string())?),
+        fetched_at: Set(Utc::now().fixed_offset()),
+    };
+    saved_calendar::Entity::insert(row)
+        .on_conflict(
+            OnConflict::column(saved_calendar::Column::Id)
+                .update_columns([saved_calendar::Column::Events, saved_calendar::Column::FetchedAt])
+                .to_owned(),
+        )
+        .exec_without_returning(db)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 pub(crate) fn client() -> Result<reqwest::Client, String> {
@@ -338,6 +397,16 @@ mod tests {
         ] {
             assert_eq!(level(tier, name), expected, "{name}");
         }
+    }
+
+    #[test]
+    fn waits_for_the_rest_of_the_time() {
+        let now = Utc::now();
+        let left = |hours| time_left(now - chrono::Duration::hours(hours), now);
+        assert_eq!(left(2), REFRESH - Duration::from_secs(2 * 3600));
+        assert_eq!(left(30), Duration::ZERO);
+        // The clock has been changed
+        assert_eq!(left(-1), REFRESH);
     }
 
     #[test]

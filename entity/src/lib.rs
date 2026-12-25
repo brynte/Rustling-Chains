@@ -11,6 +11,7 @@ pub mod draft;
 pub mod draft_wish;
 pub mod known_player;
 pub mod known_players_read;
+pub mod saved_calendar;
 pub mod notification;
 pub mod password_reset;
 pub mod phantom_competition;

@@ -5,7 +5,8 @@ use crate::admin::{begin, commit, db_error};
 use crate::calendar::{client, past_big_events, polite};
 use crate::dto::Division;
 use crate::error::GenericError;
-use chrono::{Duration, Utc};
+use chrono::{DateTime, Datelike, Days, TimeZone, Utc, Weekday};
+use chrono_tz::Europe::Stockholm;
 use entity::{known_player, known_players_read, player, player_division_in_fantasy_tournament};
 use log::{error, info};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
@@ -19,7 +20,6 @@ use std::collections::{HashMap, HashSet};
 type Result<T> = std::result::Result<T, GenericError>;
 
 const ROUND: &str = "https://www.pdga.com/apps/tournament/live-api/live_results_fetch_round.php";
-const MAX_AGE_DAYS: i64 = 7;
 const RETRY: std::time::Duration = std::time::Duration::from_secs(60 * 60);
 
 #[derive(Serialize, JsonSchema, Clone, Debug)]
@@ -126,10 +126,26 @@ async fn save(db: &DatabaseConnection, players: Vec<Listed>, division: Division)
     commit(txn).await
 }
 
+/// The first Tuesday at 12:00 in Sweden after a time. PDGA has the start lists of
+/// the weekend by then.
+fn next_tuesday(after: DateTime<Utc>) -> DateTime<Utc> {
+    let today = after.with_timezone(&Stockholm).date_naive();
+    (0..=7)
+        .map(|n| today + Days::new(n))
+        .filter(|d| d.weekday() == Weekday::Tue)
+        .filter_map(|d| d.and_hms_opt(12, 0, 0))
+        // Summer time never starts or ends at noon
+        .filter_map(|t| Stockholm.from_local_datetime(&t).single())
+        .map(|t| t.with_timezone(&Utc))
+        .find(|t| *t > after)
+        .unwrap_or(after + Days::new(7))
+}
+
 /// Never returns.
 pub async fn keep_updated(db: DatabaseConnection) {
     loop {
-        // A restart in the middle does not count as done
+        // A restart in the middle does not count as done, and a Tuesday that
+        // was missed is made up for at once
         let latest = known_players_read::Entity::find()
             .order_by_desc(known_players_read::Column::At)
             .one(&db)
@@ -137,7 +153,7 @@ pub async fn keep_updated(db: DatabaseConnection) {
             .ok()
             .flatten()
             .map(|p| p.at.with_timezone(&Utc));
-        let due = latest.map_or_else(Utc::now, |l| l + Duration::days(MAX_AGE_DAYS));
+        let due = latest.map_or_else(Utc::now, next_tuesday);
         if let Ok(wait) = (due - Utc::now()).to_std() {
             tokio::time::sleep(wait).await;
         }
@@ -250,6 +266,22 @@ pub(crate) async fn division_of(db: &impl ConnectionTrait, player: i32) -> Resul
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tuesdays_at_noon() {
+        let time = |t: &str| t.parse::<DateTime<Utc>>().unwrap();
+        for (after, next) in [
+            ("2026-12-25T17:00:00Z", "2026-12-29T11:00:00Z"),
+            ("2026-12-29T10:59:00Z", "2026-12-29T11:00:00Z"),
+            ("2026-12-29T11:00:00Z", "2027-01-05T11:00:00Z"),
+            // Already Tuesday in Sweden
+            ("2027-01-04T23:30:00Z", "2027-01-05T11:00:00Z"),
+            // Summer time starts in between
+            ("2027-03-27T12:00:00Z", "2027-03-30T10:00:00Z"),
+        ] {
+            assert_eq!(next_tuesday(time(after)), time(next), "{after}");
+        }
+    }
 
     #[test]
     fn reads_both_shapes() {
