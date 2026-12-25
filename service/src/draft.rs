@@ -2,7 +2,8 @@
 //! The rules are in `draft_rules`; here they are stored and the time is kept.
 
 use crate::admin::{begin, commit, db_error};
-use crate::draft_rules::{Draft, DraftSettings, DraftStatus, OrderBy, Roster};
+use crate::draft_plan::{self, Plan};
+use crate::draft_rules::{enough, Draft, DraftSettings, DraftStatus, OrderBy, Roster};
 use crate::dto::Division;
 use crate::error::GenericError;
 use crate::notify::{tell, News};
@@ -38,7 +39,7 @@ fn broken(e: serde_json::Error) -> GenericError {
     GenericError::UnknownError("The draft could not be read")
 }
 
-async fn tournament(db: &impl ConnectionTrait, id: i32) -> Result<fantasy_tournament::Model> {
+pub(crate) async fn tournament(db: &impl ConnectionTrait, id: i32) -> Result<fantasy_tournament::Model> {
     fantasy_tournament::Entity::find_by_id(id)
         .one(db)
         .await
@@ -142,32 +143,32 @@ pub async fn require_none(db: &impl ConnectionTrait, id: i32) -> Result<()> {
     Ok(())
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct StartDraft {
     #[serde(flatten)]
-    settings: DraftSettings,
+    pub(crate) settings: DraftSettings,
     /// Needed when there are picks already
     #[serde(default)]
     remove_picks: bool,
 }
 
-pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<()> {
-    let StartDraft {
-        settings,
-        remove_picks,
-    } = new;
-    let txn = begin(db).await?;
-    require_none(&txn, id).await?;
-    let t = tournament(&txn, id).await?;
-    let divisions = divisions(&txn, id).await?;
+/// The rosters that are filled: the tournament's own, and those of the
+/// sub-tournaments that take part.
+async fn rosters(
+    txn: &impl ConnectionTrait,
+    t: &fantasy_tournament::Model,
+    settings: &DraftSettings,
+) -> Result<(Roster, Vec<Roster>)> {
+    let id = t.id;
     let mut subs = Vec::new();
     if settings.all_rosters {
-        for sub in parts::subs_of(&txn, id).await? {
-            require_none(&txn, sub.id).await?;
+        for sub in parts::subs_of(txn, id).await? {
+            require_none(txn, sub.id).await?;
             subs.push(Roster {
                 tournament: sub.id,
                 slots: sub.max_picks_per_user,
-                divisions: self::divisions(&txn, sub.id).await?,
+                shared: sub.shared_slots,
+                divisions: divisions(txn, sub.id).await?,
             });
         }
         if subs.is_empty() {
@@ -177,11 +178,40 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
     let main = Roster {
         tournament: id,
         slots: t.max_picks_per_user,
-        divisions: divisions.clone(),
+        shared: t.shared_slots,
+        divisions: divisions(txn, id).await?,
     };
+    let size = std::iter::once(&main).chain(&subs).map(Roster::size).sum();
+    settings.check(size)?;
+    Ok((main, subs))
+}
+
+/// Whether a draft with these settings would make sense, whoever takes part.
+pub(crate) async fn check(db: &impl ConnectionTrait, id: i32, settings: &DraftSettings) -> Result<()> {
+    rosters(db, &tournament(db, id).await?, settings).await?;
+    Ok(())
+}
+
+pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<()> {
+    start_with(db, id, new, false).await
+}
+
+/// People may have joined or left since the owner chose the order.
+pub(crate) async fn start_planned(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<()> {
+    start_with(db, id, new, true).await
+}
+
+async fn start_with(db: &DatabaseConnection, id: i32, new: StartDraft, planned: bool) -> Result<()> {
+    let StartDraft {
+        mut settings,
+        remove_picks,
+    } = new;
+    let txn = begin(db).await?;
+    require_none(&txn, id).await?;
+    let t = tournament(&txn, id).await?;
+    let (main, subs) = rosters(&txn, &t, &settings).await?;
     let rosters: Vec<&Roster> = std::iter::once(&main).chain(&subs).collect();
     let tournaments: Vec<i32> = rosters.iter().map(|r| r.tournament).collect();
-    settings.check(rosters.iter().map(|r| r.size()).sum())?;
     for &tournament in &tournaments {
         let running = get_competitions_in_fantasy_tournament(&txn, tournament)
             .await?
@@ -207,6 +237,15 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
     }
     let mut order: Vec<i32> = order.into_iter().map(|p| p.user.id).collect();
     if settings.order_by == OrderBy::Manual {
+        if planned {
+            settings.order.retain(|u| order.contains(u));
+            let new: Vec<i32> = order
+                .iter()
+                .copied()
+                .filter(|u| !settings.order.contains(u))
+                .collect();
+            settings.order.extend(new);
+        }
         let (mut given, mut all) = (settings.order.clone(), order.clone());
         given.sort_unstable();
         all.sort_unstable();
@@ -219,22 +258,17 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
     }
 
     let pool = pool::all(&txn).await?;
-    for division in [Division::MPO, Division::FPO] {
-        let there_are = pool.iter().filter(|p| p.division == division).count();
-        let slots = rosters
-            .iter()
-            .filter(|r| r.divisions.contains(&division))
-            .map(|r| r.slots as usize);
-        let each = if settings.share_players {
-            slots.max().unwrap_or(0)
-        } else {
-            slots.sum()
-        };
-        if there_are < order.len() * each {
-            return Err(GenericError::Conflict(
-                "There are not enough players to pick from. Add players from an event first",
-            ));
-        }
+    let count = |division| pool.iter().filter(|p| p.division == division).count();
+    if !enough(
+        &rosters,
+        order.len(),
+        settings.share_players,
+        count(Division::MPO),
+        count(Division::FPO),
+    ) {
+        return Err(GenericError::Conflict(
+            "There are not enough players to pick from. Add players from an event first",
+        ));
     }
 
     let picks = fantasy_pick::Entity::find()
@@ -253,16 +287,9 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
     }
 
     let started = Utc::now().timestamp();
-    let d = Draft::new(
-        settings,
-        order,
-        t.max_picks_per_user,
-        divisions,
-        subs,
-        started,
-        &mut rand::thread_rng(),
-    );
+    let d = Draft::new(settings, order, main, subs, started, &mut rand::thread_rng());
     save(&txn, id, &d, d.time()).await?;
+    draft_plan::forget(&txn, id).await?;
     let name = full_name(&txn, &t).await?;
     for &user in &d.order {
         let news = News {
@@ -285,7 +312,7 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
     commit(txn).await
 }
 
-async fn wants_mail(db: &impl ConnectionTrait, user: i32) -> Result<bool> {
+pub(crate) async fn wants_mail(db: &impl ConnectionTrait, user: i32) -> Result<bool> {
     let user = user::Entity::find_by_id(user).one(db).await.map_err(db_error)?;
     Ok(user.is_some_and(|u| u.email_draft))
 }
@@ -539,6 +566,9 @@ pub async fn keep_time(db: DatabaseConnection) {
             }
             Err(e) => error!("Unable to look for drafts: {e}"),
         }
+        if let Err(e) = draft_plan::look(&db).await {
+            error!("Unable to look for planned drafts: {e:?}");
+        }
     }
 }
 
@@ -605,7 +635,9 @@ pub struct Drafted {
 #[derive(Serialize, JsonSchema)]
 pub struct RosterView {
     name: String,
+    /// In every division, or in all when they are shared
     slots: i32,
+    shared: bool,
     divisions: Vec<Division>,
     /// Those that exist now
     picks: u64,
@@ -647,6 +679,7 @@ pub struct DraftPage {
     going_on_in: Option<i32>,
     /// What the tournament is set to now, and then its sub-tournaments
     rosters: Vec<RosterView>,
+    planned: Option<Plan>,
     /// The asking user's own list, best first
     wishes: Vec<i32>,
 }
@@ -660,7 +693,16 @@ pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Draft
     };
     let mut rosters = Vec::new();
     for t in std::iter::once(t).chain(parts::subs_of(db, id).await?) {
-        rosters.push(roster(db, &t, t.max_picks_per_user, divisions(db, t.id).await?).await?);
+        rosters.push(
+            roster(
+                db,
+                &t,
+                t.max_picks_per_user,
+                t.shared_slots,
+                divisions(db, t.id).await?,
+            )
+            .await?,
+        );
     }
     Ok(DraftPage {
         draft,
@@ -669,6 +711,7 @@ pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Draft
             .map(|r| r.fantasy_tournament_id)
             .filter(|t| *t != id),
         rosters,
+        planned: draft_plan::show(db, id).await?,
         wishes: wishes(db, id, user).await?,
     })
 }
@@ -677,11 +720,13 @@ async fn roster(
     db: &impl ConnectionTrait,
     t: &fantasy_tournament::Model,
     slots: i32,
+    shared: bool,
     divisions: Vec<Division>,
 ) -> Result<RosterView> {
     Ok(RosterView {
         name: t.name.clone(),
         slots,
+        shared,
         divisions,
         picks: fantasy_pick::Entity::find()
             .filter(fantasy_pick::Column::FantasyTournamentId.eq(t.id))
@@ -720,7 +765,7 @@ async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<D
     let player = |n: i32| players.get(&n).cloned().unwrap_or_else(|| format!("#{n}"));
     let auction = d.is_auction();
     let main = tournament(db, row.fantasy_tournament_id).await?;
-    let mut rosters = vec![roster(db, &main, d.slots, d.divisions.clone()).await?];
+    let mut rosters = vec![roster(db, &main, d.slots, d.shared, d.divisions.clone()).await?];
     for sub in &d.subs {
         // It may have been removed after the draft
         let found = fantasy_tournament::Entity::find_by_id(sub.tournament)
@@ -728,10 +773,11 @@ async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<D
             .await
             .map_err(db_error)?;
         rosters.push(match found {
-            Some(t) => roster(db, &t, sub.slots, sub.divisions.clone()).await?,
+            Some(t) => roster(db, &t, sub.slots, sub.shared, sub.divisions.clone()).await?,
             None => RosterView {
                 name: "Removed sub-tournament".into(),
                 slots: sub.slots,
+                shared: sub.shared,
                 divisions: sub.divisions.clone(),
                 picks: 0,
             },

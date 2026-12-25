@@ -1,10 +1,12 @@
 //! What the owner chooses before a draft.
 
 use crate::api::Submit;
+use crate::draft_plan::StartTime;
 use crate::types::{
     Division, DraftModel, DraftPageData, DraftSettings, OrderBy, Participant, PoolPlayer, Roster, StartDraft,
 };
 use crate::widgets::{self, Cx};
+use chrono::{DateTime, Utc};
 use egui::Ui;
 
 const PICK_TIMES: [(Option<i64>, &str); 9] = [
@@ -32,6 +34,9 @@ const BID_TIMES: [(i64, &str); 7] = [
 pub struct Setup {
     settings: DraftSettings,
     remove_picks: bool,
+    start: StartTime,
+    /// The time of the plan that the form has been filled in from.
+    planned: Option<DateTime<Utc>>,
     event: String,
     add: Submit,
 }
@@ -50,6 +55,8 @@ impl Default for Setup {
                 share_players: false,
             },
             remove_picks: false,
+            start: StartTime::default(),
+            planned: None,
             event: String::new(),
             add: Submit::default(),
         }
@@ -66,7 +73,7 @@ impl Setup {
         added
     }
 
-    /// Returns what to send when the draft is to start.
+    /// Returns what to send when the draft is to start, and the time unless it is now.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -77,7 +84,16 @@ impl Setup {
         participants: &[Participant],
         pool: Option<&[PoolPlayer]>,
         busy: bool,
-    ) -> Option<StartDraft> {
+    ) -> Option<(StartDraft, Option<DateTime<Utc>>)> {
+        let plan = page.planned.as_ref();
+        if self.planned != plan.map(|p| p.starts_at) {
+            self.planned = plan.map(|p| p.starts_at);
+            if let Some(p) = plan {
+                self.settings = p.draft.settings.clone();
+                self.remove_picks = p.draft.remove_picks;
+                self.start = StartTime::at(p.starts_at);
+            }
+        }
         let s = &mut self.settings;
         if page.rosters.len() > 1 {
             widgets::section(ui, "Rosters");
@@ -219,12 +235,18 @@ impl Setup {
         ));
         for r in rosters {
             let divisions: Vec<&str> = r.divisions.iter().map(|d| d.label()).collect();
-            let each = if divisions.len() > 1 { " each" } else { "" };
+            let several = divisions.len() > 1;
+            let each = if several && !r.shared { " each" } else { "" };
             let s_ = if r.slots == 1 { "" } else { "s" };
+            let end = if several && r.shared {
+                ", as many from each as you like"
+            } else {
+                ""
+            };
             widgets::muted(
                 ui,
                 &format!(
-                    "{}: {} player{s_}{each} in {}",
+                    "{}: {} player{s_}{each} in {}{end}",
                     r.name,
                     r.slots,
                     divisions.join(" and ")
@@ -235,22 +257,26 @@ impl Setup {
             widgets::error(ui, "A draft needs at least two participants.");
         }
         let mut enough = pool.is_some();
-        for division in Division::ALL {
-            let slots = rosters
-                .iter()
-                .filter(|r| r.divisions.contains(&division))
-                .map(|r| r.slots as usize);
-            let each = if self.settings.share_players {
-                slots.max().unwrap_or(0)
-            } else {
-                slots.sum()
-            };
-            if each == 0 {
+        let sets = [&Division::ALL[..1], &Division::ALL[1..], &Division::ALL[..]];
+        for divisions in sets {
+            let used = |d: &Division| rosters.iter().any(|r| r.divisions.contains(d));
+            if !divisions.iter().all(used) || (divisions.len() > 1 && !rosters.iter().any(|r| r.shared)) {
                 continue;
             }
-            let there_are = count(pool, division);
+            let needs = rosters.iter().map(|r| r.needs(divisions));
+            let each: usize = if self.settings.share_players {
+                needs.max().unwrap_or(0)
+            } else {
+                needs.sum()
+            };
+            let there_are: usize = divisions.iter().map(|d| count(pool, *d)).sum();
             let needed = participants.len() * each;
-            let text = format!("{}: {there_are} players to choose from", division.label());
+            let name = if divisions.len() > 1 {
+                "In all"
+            } else {
+                divisions[0].label()
+            };
+            let text = format!("{name}: {there_are} players to choose from");
             if there_are < needed && pool.is_some() {
                 enough = false;
                 widgets::error(ui, &format!("{text}, but {needed} are needed."));
@@ -281,22 +307,46 @@ impl Setup {
             widgets::error(ui, e);
         }
         let picks: u64 = rosters.iter().map(|r| r.picks).sum();
-        if picks > 0 {
-            ui.checkbox(
-                &mut self.remove_picks,
-                format!("Remove the {picks} picks that exist now"),
+        let when = self.start.show(ui);
+        let later = self.start.later;
+        ui.add_space(6.0);
+        if later || picks > 0 {
+            let text = if later {
+                "Remove the picks that exist when it starts".to_owned()
+            } else {
+                format!("Remove the {picks} picks that exist now")
+            };
+            ui.checkbox(&mut self.remove_picks, text);
+            widgets::muted(
+                ui,
+                if later {
+                    "Everyone starts with an empty roster. Without this, the draft cannot start if there are \
+                     picks."
+                } else {
+                    "Everyone starts with an empty roster. This cannot be undone."
+                },
             );
-            widgets::muted(ui, "Everyone starts with an empty roster. This cannot be undone.");
         }
         ui.add_space(6.0);
-        let ready = !busy && enough && participants.len() >= 2 && (picks == 0 || self.remove_picks);
-        let start = ui.add_enabled(ready, widgets::primary_button("Start the draft"));
+        // More may join before a later start
+        let possible = later || (enough && participants.len() >= 2);
+        let ready = !busy && when && possible && (picks == 0 || self.remove_picks);
+        let button = match (later, plan) {
+            (true, Some(_)) => "Save the plan",
+            (true, None) => "Plan the draft",
+            _ => "Start the draft",
+        };
+        let start = ui.add_enabled(ready, widgets::primary_button(button));
         if busy {
             ui.spinner();
         }
-        start.clicked().then(|| StartDraft {
-            settings: self.settings.clone(),
-            remove_picks: self.remove_picks,
+        let at = self.start.get().filter(|_| later);
+        start.clicked().then(|| {
+            let draft = StartDraft {
+                settings: self.settings.clone(),
+                remove_picks: self.remove_picks,
+            };
+            (draft, at)
         })
     }
 }

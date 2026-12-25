@@ -3,6 +3,7 @@
 
 use crate::admin::db_error;
 use crate::draft::DraftNow;
+use crate::draft_plan::DraftSoon;
 use crate::dto::{Division, ExchangeWindowStatus};
 use crate::error::GenericError;
 use crate::get_competitions_in_fantasy_tournament;
@@ -27,7 +28,8 @@ pub struct NextCompetition {
 
 #[derive(Serialize, JsonSchema, Debug, Clone, PartialEq)]
 pub struct Missing {
-    pub division: Division,
+    /// None when any division will do
+    pub division: Option<Division>,
     pub empty: i32,
 }
 
@@ -40,9 +42,13 @@ pub struct TournamentStatus {
     member: bool,
     /// Set while a draft is going on; picks cannot be changed beside it
     draft: Option<DraftNow>,
+    /// The draft that starts by itself later
+    draft_soon: Option<DraftSoon>,
     window: ExchangeWindowStatus,
     /// A draft would open the window
     opens_after_draft: bool,
+    /// The divisions share the slots of a roster
+    shared_slots: bool,
     /// The competition being played
     running: Option<String>,
     next: Option<NextCompetition>,
@@ -93,12 +99,22 @@ pub(crate) async fn missing(
         .all(db)
         .await
         .map_err(db_error)?;
+    if tournament.shared_slots {
+        let empty = tournament.max_picks_per_user - picks.len() as i32;
+        return Ok((empty > 0)
+            .then_some(Missing {
+                division: None,
+                empty,
+            })
+            .into_iter()
+            .collect());
+    }
     Ok(divisions
         .into_iter()
         .map(|d| Missing {
             empty: tournament.max_picks_per_user
                 - picks.iter().filter(|p| p.division == d.division).count() as i32,
-            division: d.division.into(),
+            division: Some(d.division.into()),
         })
         .filter(|m| m.empty > 0)
         .collect())
@@ -134,6 +150,7 @@ pub async fn of_tournament(
     Ok(TournamentStatus {
         member,
         draft: crate::draft::now(db, tournament_id, user_id).await?,
+        draft_soon: crate::draft_plan::coming(db, &tournament).await?,
         window: ExchangeWindowStatus::new(db, user_id as u32, tournament_id as u32).await?,
         opens_after_draft: crate::exchange_windows::waits_for_first_competition(db, tournament_id).await?
             && !crate::draft::is_done(db, tournament_id).await?,
@@ -149,6 +166,7 @@ pub async fn of_tournament(
         },
         tournament_id,
         parent_id: tournament.parent_id,
+        shared_slots: tournament.shared_slots,
         name: tournament.name,
     })
 }

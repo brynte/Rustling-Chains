@@ -60,10 +60,14 @@ impl AdminTournamentPage {
             widgets::muted(
                 ui,
                 &format!(
-                    "Owner {} · {} picks, {} on the bench · {}",
+                    "Owner {} · {} · {}",
                     all.username(t.owner_id),
-                    t.max_picks_per_user,
-                    t.bench_size,
+                    crate::roster_fields::describe(
+                        t.max_picks_per_user,
+                        t.bench_size,
+                        t.shared_slots,
+                        t.divisions.len()
+                    ),
                     divisions.join(" and ")
                 ),
             );
@@ -176,7 +180,7 @@ fn picks(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetails
     for m in &d.members {
         widgets::section(ui, all.username(m.user_id));
         let mut own: Vec<_> = d.picks.iter().filter(|p| p.user_id == m.user_id).collect();
-        own.sort_by_key(|p| (p.division.label(), p.slot));
+        own.sort_by_key(|p| ((!t.shared_slots).then_some(p.division.label()), p.slot));
         if own.is_empty() {
             widgets::muted(ui, "No picks yet.");
         }

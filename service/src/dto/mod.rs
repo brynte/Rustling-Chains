@@ -84,6 +84,9 @@ pub struct CreateTournament {
     pub max_picks_per_user: Option<i32>,
     pub divisions: Vec<Division>,
     pub amount_in_bench: Option<i32>,
+    /// `max_picks_per_user` is then for all divisions together
+    #[serde(default)]
+    pub shared_slots: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]
@@ -115,6 +118,7 @@ impl Competition {
     }
 }
 
+pub(crate) use player_trading::division_in;
 pub use player_trading::{FantasyPick, FantasyPicks, PlayerTradesLog};
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]

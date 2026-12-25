@@ -61,6 +61,7 @@ impl CreateTournament {
                 Some(v) => Set(v),
                 None => NotSet,
             },
+            shared_slots: Set(self.shared_slots),
             scoring: Set(None),
             parent_id: Set(None),
         }
@@ -233,13 +234,16 @@ impl CompetitionInfo {
                 user_scores.push(score);
             }
         }
-        let max_picks = super::super::query::max_picks(db, fantasy_tournament_id as i32).await?;
-        let bench_size =
-            super::super::query::get_tournament_bench_size(db, fantasy_tournament_id as i32).await?;
+        let tournament = super::super::query::get_fantasy_tournament_model(db, fantasy_tournament_id as i32)
+            .await?
+            .ok_or(GenericError::NotFound("Tournament not found"))?;
+        let (max_picks, bench_size) = (tournament.max_picks_per_user, tournament.bench_size);
+        let shared = tournament.shared_slots;
         let mut filtered_scores = Vec::new();
+        // Those who share slots are looked at together
         let divs = user_scores
             .iter()
-            .map(|score| score.division)
+            .map(|score| (!shared).then_some(score.division))
             .dedup()
             .collect_vec();
 
@@ -251,14 +255,16 @@ impl CompetitionInfo {
                 let played_picks = user_scores
                     .clone()
                     .into_iter()
-                    .filter(|score| score.user == user_id && &score.division == div)
+                    .filter(|score| score.user == user_id && div.map_or(true, |d| score.division == d))
                     .collect_vec();
                 let amount_of_played_picks = played_picks.len();
                 for pick in played_picks {
-                    if (pick.slot as isize)
-                        <= max_picks as isize
-                            - (bench_size as isize - (max_picks as isize - amount_of_played_picks as isize))
-                    {
+                    if crate::roster::counts(
+                        pick.slot as i32,
+                        max_picks,
+                        bench_size,
+                        amount_of_played_picks as i32,
+                    ) {
                         filtered_scores.push(pick);
                     }
                 }

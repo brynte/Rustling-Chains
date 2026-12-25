@@ -9,6 +9,7 @@ use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use rocket_okapi::openapi;
 use sea_orm::DatabaseConnection;
 use service::draft::{self, Action, DraftPage, StartDraft};
+use service::draft_plan::{self, NewPlan};
 use service::pool::{self, PoolPlayer};
 
 type Answer<T> = Result<Json<T>, GenericError>;
@@ -53,6 +54,23 @@ pub(crate) async fn start_draft(
     auth.assure_ownership()?;
     draft::start(db, id, new.into_inner()).await?;
     Ok("Started")
+}
+
+/// Starts it at the given time instead
+#[openapi(tag = "Draft")]
+#[post("/fantasy-tournament/<id>/draft/plan", data = "<new>")]
+pub(crate) async fn plan_draft(auth: TournamentAuthentication, db: &Db, id: i32, new: Json<NewPlan>) -> Done {
+    auth.assure_ownership()?;
+    draft_plan::save(db, id, new.into_inner()).await?;
+    Ok("Planned")
+}
+
+#[openapi(tag = "Draft")]
+#[delete("/fantasy-tournament/<id>/draft/plan")]
+pub(crate) async fn remove_draft_plan(auth: TournamentAuthentication, db: &Db, id: i32) -> Done {
+    auth.assure_ownership()?;
+    draft_plan::remove(db, id).await?;
+    Ok("Removed")
 }
 
 #[derive(Deserialize, JsonSchema)]

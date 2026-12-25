@@ -84,6 +84,7 @@ mod tests {
             max_picks_per_user: Some(3),
             name: "test_tournament".to_string(),
             amount_in_bench: None,
+            shared_slots: false,
         };
         #[allow(unused_variables)]
         let res = client

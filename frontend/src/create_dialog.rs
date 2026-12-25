@@ -1,6 +1,7 @@
 //! The form for a new tournament or sub-tournament.
 
 use crate::api::Submit;
+use crate::roster_fields;
 use crate::types::{CreateTournament, Division};
 use crate::widgets::{self, Cx};
 
@@ -10,6 +11,7 @@ pub struct CreateDialog {
     name: String,
     max_picks: i32,
     bench: i32,
+    shared: bool,
     divisions: [bool; 2],
     submit: Submit,
 }
@@ -28,6 +30,7 @@ impl CreateDialog {
             name: String::new(),
             max_picks: 3,
             bench: 1,
+            shared: false,
             divisions: [true, true],
             submit: Submit::default(),
         }
@@ -44,20 +47,19 @@ impl CreateDialog {
                 name.request_focus();
             }
             ui.horizontal(|ui| {
-                ui.label("Picks per player");
-                ui.add(egui::DragValue::new(&mut self.max_picks).range(1..=50));
-            });
-            self.bench = self.bench.min(self.max_picks - 1);
-            ui.horizontal(|ui| {
-                ui.label("Of them on the bench");
-                ui.add(egui::DragValue::new(&mut self.bench).range(0..=self.max_picks - 1));
-            });
-            ui.horizontal(|ui| {
                 ui.label("Divisions");
                 for (on, division) in self.divisions.iter_mut().zip(Division::ALL) {
                     ui.checkbox(on, division.label());
                 }
             });
+            let divisions = self.divisions.iter().filter(|on| **on).count();
+            roster_fields::show(
+                ui,
+                &mut self.max_picks,
+                &mut self.bench,
+                &mut self.shared,
+                divisions,
+            );
             if let Some(e) = &self.submit.error {
                 widgets::error(ui, e);
             }
@@ -76,6 +78,7 @@ impl CreateDialog {
                         name: self.name.trim().to_owned(),
                         max_picks_per_user: self.max_picks,
                         amount_in_bench: self.bench,
+                        shared_slots: self.shared,
                         divisions: Division::ALL
                             .into_iter()
                             .zip(self.divisions)

@@ -1,5 +1,6 @@
 //! The trading window with its countdown, and the warning about empty slots.
 
+use crate::draft_plan;
 use crate::theme;
 use crate::types::{DraftNow, ExchangeWindow, Missing, TournamentStatus};
 use chrono::{DateTime, Local, Utc};
@@ -16,11 +17,11 @@ struct Panel {
     text: String,
 }
 
-fn seconds_to(time: DateTime<Utc>) -> i64 {
+pub fn seconds_to(time: DateTime<Utc>) -> i64 {
     time.signed_duration_since(Utc::now()).num_seconds()
 }
 
-fn local(time: DateTime<Utc>) -> String {
+pub fn local(time: DateTime<Utc>) -> String {
     time.with_timezone(&Local).format("%A %-d %B, %H:%M").to_string()
 }
 
@@ -143,7 +144,8 @@ fn slots(missing: &[Missing]) -> String {
         .iter()
         .map(|m| {
             let s = if m.empty == 1 { "" } else { "s" };
-            format!("{} empty {} slot{s}", m.empty, m.division.label())
+            let division = m.division.map_or(String::new(), |d| format!("{} ", d.label()));
+            format!("{} empty {division}slot{s}", m.empty)
         })
         .collect::<Vec<_>>()
         .join(" and ")
@@ -222,17 +224,24 @@ fn draft_title(draft: &DraftNow) -> &'static str {
     }
 }
 
-/// Leads to the draft while it is going on. Returns where it is when the button
+/// Leads to the draft while it is going on, or when it has a time. Returns where it is when the button
 /// is clicked.
 pub fn draft(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) -> Option<i32> {
-    let draft = status.draft.as_ref()?;
+    let place = name.map_or(String::new(), |n| format!(" · {n}"));
+    let Some(draft) = &status.draft else {
+        let soon = status.draft_soon.as_ref()?;
+        let title = format!("The draft starts in{place}");
+        let open = draft_plan::panel(ui, &title, soon.starts_at, |ui| {
+            ui.button("Open the draft").clicked()
+        });
+        return open.then_some(soon.tournament_id);
+    };
     let clicked = egui::Frame::new()
         .fill(if draft.my_turn { theme::WARN } else { theme::INFO })
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            let place = name.map_or(String::new(), |n| format!(" · {n}"));
             ui.label(
                 RichText::new(format!("{}{place}", draft_title(draft)))
                     .strong()
@@ -312,8 +321,10 @@ mod tests {
                 name: "A".into(),
                 member: true,
                 draft: None,
+                draft_soon: None,
                 window: ExchangeWindow::AllowedToExchange,
                 opens_after_draft: false,
+                shared_slots: false,
                 running: None,
                 next: Some(NextCompetition {
                     name: "Open".into(),
@@ -321,7 +332,7 @@ mod tests {
                     starts_at,
                 }),
                 missing: vec![Missing {
-                    division: Division::Fpo,
+                    division: Some(Division::Fpo),
                     empty: 1,
                 }],
             }

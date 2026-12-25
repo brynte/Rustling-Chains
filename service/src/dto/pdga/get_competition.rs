@@ -314,6 +314,19 @@ impl CompetitionInfo {
         Ok(out)
     }
 
+    /// The name, first and last day of an event, with a single request.
+    pub(crate) async fn name_and_days(
+        competition_id: u32,
+    ) -> Result<(String, NaiveDate, NaiveDate), GenericError> {
+        let info = Self::get_pdga_competition_info(competition_id).await?;
+        let day = |text: &str| {
+            dateparser::parse_with(text, &chrono::Utc, NaiveTime::MIN)
+                .map(|t| t.date_naive())
+                .map_err(|_| GenericError::PdgaGaveUp("PDGA gave a date that could not be read"))
+        };
+        Ok((info.name.clone(), day(&info.start_date)?, day(&info.end_date)?))
+    }
+
     async fn get_pdga_competition_info(competition_id: u32) -> Result<ApiCompetitionInfo, GenericError> {
         let url = format!("https://www.pdga.com/apps/tournament/live-api/live_results_fetch_event.php?TournID={competition_id}");
         let resp: CompetitionInfoResponse = reqwest::get(url)

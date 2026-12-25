@@ -302,6 +302,7 @@ pub async fn get_user_pick_in_tournament(
             pdga_number: pick.player,
             name: get_player_name(db, pick.player).await.ok(),
             benched: pick.benched,
+            division: Some(pick.division.into()),
         })
     } else {
         Err(GenericError::NotFound("Pick not found"))
@@ -392,6 +393,7 @@ pub async fn get_user_picks_in_tournament_division(
                     pdga_number: p.player,
                     name: a.0,
                     benched: p.benched,
+                    division: Some(p.division.clone().into()),
                 })
             }
             out
@@ -425,6 +427,7 @@ pub async fn get_all_user_picks_in_fantasy_tournament(
                 users.iter().find(|u| u.id == pick.user)?.to_owned(),
                 dto::FantasyPick {
                     benched: pick.benched,
+                    division: Some(pick.division.into()),
                     pdga_number: pick.player,
                     slot: pick.pick_number,
                     name: None,

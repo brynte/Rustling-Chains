@@ -1,8 +1,10 @@
 pub mod account;
 pub mod admin;
 pub mod calendar;
+pub mod competition_list;
 pub mod dates;
 pub mod draft;
+pub mod draft_plan;
 pub mod draft_rules;
 pub mod dto;
 pub mod error;
@@ -16,6 +18,7 @@ pub mod parts;
 pub mod placeholder;
 pub mod pool;
 pub mod query;
+pub mod roster;
 pub mod scoring;
 pub mod status;
 

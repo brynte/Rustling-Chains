@@ -1,6 +1,7 @@
 //! Changes a tournament that exists already.
 
 use crate::api::{Load, Submit};
+use crate::roster_fields;
 use crate::types::{Division, Participant, TournamentSettings};
 use crate::widgets::{self, Cx};
 use egui::Ui;
@@ -67,8 +68,13 @@ impl SettingsDialog {
 
 /// Whether there may be picks without a place after the change.
 fn shrinks(draft: &TournamentSettings, saved: &TournamentSettings) -> bool {
-    draft.max_picks_per_user < saved.max_picks_per_user
-        || saved.divisions.iter().any(|d| !draft.divisions.contains(d))
+    // What everyone could have in a division, or in all, before
+    let most = if draft.shared_slots && !saved.shared_slots {
+        saved.max_picks_per_user * saved.divisions.len() as i32
+    } else {
+        saved.max_picks_per_user
+    };
+    draft.max_picks_per_user < most || saved.divisions.iter().any(|d| !draft.divisions.contains(d))
 }
 
 fn fields(
@@ -80,15 +86,6 @@ fn fields(
 ) {
     ui.label("Name");
     ui.add(widgets::field(&mut draft.name).desired_width(f32::INFINITY));
-    ui.horizontal(|ui| {
-        ui.label("Picks per player");
-        ui.add(egui::DragValue::new(&mut draft.max_picks_per_user).range(1..=50));
-    });
-    draft.bench_size = draft.bench_size.min(draft.max_picks_per_user - 1);
-    ui.horizontal(|ui| {
-        ui.label("Of them on the bench");
-        ui.add(egui::DragValue::new(&mut draft.bench_size).range(0..=draft.max_picks_per_user - 1));
-    });
     ui.horizontal(|ui| {
         ui.label("Divisions");
         for d in Division::ALL {
@@ -102,6 +99,19 @@ fn fields(
             }
         }
     });
+    roster_fields::show(
+        ui,
+        &mut draft.max_picks_per_user,
+        &mut draft.bench_size,
+        &mut draft.shared_slots,
+        draft.divisions.len(),
+    );
+    if draft.shared_slots != saved.shared_slots {
+        widgets::muted(
+            ui,
+            "The picks get new slot numbers. Those on the bench stay there if there is room.",
+        );
+    }
     if draft.max_picks_per_user != saved.max_picks_per_user || draft.bench_size != saved.bench_size {
         widgets::muted(
             ui,
@@ -154,6 +164,7 @@ mod tests {
             owner_id: 1,
             max_picks_per_user: 3,
             bench_size: 1,
+            shared_slots: false,
             divisions: Division::ALL.to_vec(),
             remove_picks: false,
         };
@@ -166,5 +177,7 @@ mod tests {
         assert!(!with(|s| s.bench_size = 0));
         assert!(with(|s| s.max_picks_per_user = 2));
         assert!(with(|s| s.divisions = vec![Division::Mpo]));
+        assert!(with(|s| (s.shared_slots, s.max_picks_per_user) = (true, 5)));
+        assert!(!with(|s| (s.shared_slots, s.max_picks_per_user) = (true, 6)));
     }
 }

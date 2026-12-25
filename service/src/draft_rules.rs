@@ -62,15 +62,50 @@ pub struct DraftSettings {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct Roster {
     pub tournament: i32,
+    /// In every division, or in all when they are shared
     pub slots: i32,
+    #[serde(default)]
+    pub shared: bool,
     pub divisions: Vec<Division>,
 }
 
 impl Roster {
     /// How many players each participant gets.
     pub fn size(&self) -> i32 {
-        self.slots * self.divisions.len() as i32
+        if self.shared {
+            self.slots
+        } else {
+            self.slots * self.divisions.len() as i32
+        }
     }
+
+    /// How many of them have to be from these divisions.
+    fn needs(&self, divisions: &[Division]) -> usize {
+        let within = self.divisions.iter().filter(|d| divisions.contains(d)).count();
+        if !self.shared {
+            self.slots as usize * within
+        } else if within == self.divisions.len() {
+            self.slots as usize
+        } else {
+            0
+        }
+    }
+}
+
+/// Whether there are players for everyone, given how many men and women there are.
+pub fn enough(rosters: &[&Roster], participants: usize, share: bool, mpo: usize, fpo: usize) -> bool {
+    use Division::{FPO, MPO};
+    [(&[MPO][..], mpo), (&[FPO][..], fpo), (&[MPO, FPO][..], mpo + fpo)]
+        .iter()
+        .all(|(divisions, there_are)| {
+            let needs = rosters.iter().map(|r| r.needs(divisions));
+            let each: usize = if share {
+                needs.max().unwrap_or(0)
+            } else {
+                needs.sum()
+            };
+            participants * each <= *there_are
+        })
 }
 
 impl DraftSettings {
@@ -135,8 +170,10 @@ pub struct Draft {
     /// When it started, which tells drafts of the same tournament apart
     pub started: i64,
     pub settings: DraftSettings,
-    /// How many each gets in every division
+    /// The tournament's own roster, as in `Roster`
     pub slots: i32,
+    #[serde(default)]
+    pub shared: bool,
     pub divisions: Vec<Division>,
     /// The other rosters that are filled in the same draft
     #[serde(default)]
@@ -199,19 +236,22 @@ impl Draft {
     pub fn new(
         settings: DraftSettings,
         order: Vec<i32>,
-        slots: i32,
-        divisions: Vec<Division>,
+        main: Roster,
         subs: Vec<Roster>,
         started: i64,
         rng: &mut impl Rng,
     ) -> Self {
-        let rounds = slots as usize * divisions.len() + subs.iter().map(|r| r.size() as usize).sum::<usize>();
+        let rounds = std::iter::once(&main)
+            .chain(&subs)
+            .map(|r| r.size() as usize)
+            .sum();
         Self {
             started,
             turns: turns(settings.model, &order, rounds, rng),
             settings,
-            slots,
-            divisions,
+            slots: main.slots,
+            shared: main.shared,
+            divisions: main.divisions,
             subs,
             status: DraftStatus::Running,
             order,
@@ -225,6 +265,14 @@ impl Draft {
 
     pub fn is_auction(&self) -> bool {
         self.settings.model == DraftModel::Auction
+    }
+
+    /// Whether the divisions share the slots of the roster.
+    fn is_shared(&self, roster: usize) -> bool {
+        match roster {
+            0 => self.shared,
+            n => self.subs.get(n - 1).is_some_and(|r| r.shared),
+        }
     }
 
     fn divisions_of(&self, roster: usize) -> &[Division] {
@@ -255,16 +303,27 @@ impl Draft {
             0 => self.slots,
             n => self.subs[n - 1].slots,
         };
+        let shared = self.is_shared(roster);
         let has = self
             .picks
             .iter()
-            .filter(|p| p.user == user && p.roster == roster && p.division == division)
+            .filter(|p| p.user == user && p.roster == roster && (shared || p.division == division))
             .count();
         slots - has as i32
     }
 
     pub fn empty(&self, user: i32) -> i32 {
-        self.places().iter().map(|(r, d)| self.free(user, *r, *d)).sum()
+        (0..=self.subs.len())
+            .map(|r| {
+                let mut free = self.divisions_of(r).iter().map(|d| self.free(user, r, *d));
+                if self.is_shared(r) {
+                    // The same slots for each of them
+                    free.next().unwrap_or(0)
+                } else {
+                    free.sum()
+                }
+            })
+            .sum()
     }
 
     fn active(&self, user: i32) -> bool {
@@ -367,12 +426,12 @@ impl Draft {
     }
 
     fn give(&mut self, user: i32, player: i32, roster: usize, division: Division, price: Option<i32>) {
+        let shared = self.is_shared(roster);
         let slot = (1..)
             .find(|s| {
-                !self
-                    .picks
-                    .iter()
-                    .any(|p| p.user == user && p.roster == roster && p.division == division && p.slot == *s)
+                !self.picks.iter().any(|p| {
+                    p.user == user && p.roster == roster && (shared || p.division == division) && p.slot == *s
+                })
             })
             .unwrap_or(1);
         self.picks.push(Made {
@@ -488,9 +547,17 @@ impl Draft {
         let Some(user) = self.on_clock() else {
             return Ok(());
         };
-        // Where there are the most empty slots first
+        // Where there are the most empty slots first, and among shared slots the
+        // division with the fewest players
         let mut places = self.places();
-        places.sort_by_key(|(r, d)| std::cmp::Reverse(self.free(user, *r, *d)));
+        places.sort_by_key(|(r, d)| {
+            let has = self
+                .picks
+                .iter()
+                .filter(|p| p.user == user && p.roster == *r && p.division == *d)
+                .count();
+            (std::cmp::Reverse(self.free(user, *r, *d)), has)
+        });
         places.retain(|(r, d)| self.free(user, *r, *d) > 0);
         let wished = wishes.iter().find_map(|w| {
             places
@@ -559,8 +626,12 @@ mod tests {
         Draft::new(
             settings,
             order,
-            slots,
-            divisions.to_vec(),
+            Roster {
+                tournament: 1,
+                slots,
+                shared: false,
+                divisions: divisions.to_vec(),
+            },
             vec![],
             0,
             &mut rand::thread_rng(),
@@ -701,17 +772,18 @@ mod tests {
         let sub = Roster {
             tournament: 7,
             slots: 2,
+            shared: false,
             divisions: vec![MPO, FPO],
         };
-        Draft::new(
-            settings,
-            vec![1, 2],
-            1,
-            vec![MPO],
-            vec![sub],
-            0,
-            &mut rand::thread_rng(),
-        )
+        {
+            let main = Roster {
+                tournament: 1,
+                slots: 1,
+                shared: false,
+                divisions: vec![MPO],
+            };
+            Draft::new(settings, vec![1, 2], main, vec![sub], 0, &mut rand::thread_rng())
+        }
     }
 
     #[test]
@@ -773,6 +845,7 @@ mod tests {
         d.choose(1, 9, 0, MPO, 1).unwrap();
         let mut old = serde_json::to_value(&d).unwrap();
         old.as_object_mut().unwrap().remove("subs");
+        old.as_object_mut().unwrap().remove("shared");
         old["picks"][0].as_object_mut().unwrap().remove("roster");
         for new in ["all_rosters", "share_players"] {
             old["settings"].as_object_mut().unwrap().remove(new);
@@ -780,5 +853,78 @@ mod tests {
         let read: Draft = serde_json::from_value(old).unwrap();
         assert_eq!(read.picks, d.picks);
         assert_eq!(read.empty(1), 1);
+    }
+
+    fn shared(model: DraftModel, slots: i32) -> Draft {
+        let settings = draft(model, 2, 1, &[MPO]).settings;
+        let main = Roster {
+            tournament: 1,
+            slots,
+            shared: true,
+            divisions: vec![MPO, FPO],
+        };
+        Draft::new(settings, vec![1, 2], main, vec![], 0, &mut rand::thread_rng())
+    }
+
+    #[test]
+    fn shared_slots() {
+        let mut d = shared(DraftModel::Snake, 3);
+        assert_eq!((d.empty(1), d.free(1, 0, MPO), d.free(1, 0, FPO)), (3, 3, 3));
+        // 1 takes only men and 2 only women
+        for (user, player, division) in [
+            (1, 10, MPO),
+            (2, 20, FPO),
+            (2, 21, FPO),
+            (1, 11, MPO),
+            (1, 12, MPO),
+        ] {
+            d.choose(user, player, 0, division, 1).unwrap();
+        }
+        assert_eq!((d.empty(1), d.free(1, 0, FPO)), (0, 0));
+        d.choose(2, 13, 0, MPO, 1).unwrap();
+        assert!(d.status == DraftStatus::Done);
+        // The slots are numbered through the divisions
+        let slots: Vec<i32> = d.picks.iter().filter(|p| p.user == 2).map(|p| p.slot).collect();
+        assert_eq!(slots, [1, 2, 3]);
+        // An auction keeps money for the total
+        assert_eq!(shared(DraftModel::Auction, 3).highest_bid(1), 8);
+    }
+
+    #[test]
+    fn time_runs_out_with_shared_slots() {
+        let pool: Vec<_> = (10..20)
+            .map(|p| (p, MPO))
+            .chain((20..30).map(|p| (p, FPO)))
+            .collect();
+        let mut d = shared(DraftModel::Snake, 4);
+        while d.status == DraftStatus::Running {
+            d.time_up(&[], &pool).unwrap();
+        }
+        assert_eq!(d.picks.len(), 8);
+        let men = d
+            .picks
+            .iter()
+            .filter(|p| p.user == 1 && p.division == MPO)
+            .count();
+        assert_eq!(men, 2);
+    }
+
+    #[test]
+    fn enough_players() {
+        let roster = |slots, shared| Roster {
+            tournament: 1,
+            slots,
+            shared,
+            divisions: vec![MPO, FPO],
+        };
+        let (own, common) = (roster(2, false), roster(4, true));
+        assert!(enough(&[&own], 2, false, 4, 4));
+        assert!(!enough(&[&own], 2, false, 5, 3));
+        // Then it does not matter which they are
+        assert!(enough(&[&common], 2, false, 8, 0));
+        assert!(!enough(&[&common], 2, false, 4, 3));
+        assert!(!enough(&[&own, &common], 2, false, 8, 7));
+        assert!(enough(&[&own, &common], 2, false, 12, 4));
+        assert!(enough(&[&own, &common], 2, true, 4, 4));
     }
 }

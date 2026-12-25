@@ -64,6 +64,9 @@ impl TournamentsPage {
             if s.draft
                 .as_ref()
                 .is_some_and(|d| d.tournament_id == s.tournament_id)
+                || s.draft_soon
+                    .as_ref()
+                    .is_some_and(|d| s.draft.is_none() && d.tournament_id == s.tournament_id)
             {
                 if let Some(id) = status::draft(ui, s, Some(&full_name(statuses, s))) {
                     *cx.go = Some(Route::Draft(id));

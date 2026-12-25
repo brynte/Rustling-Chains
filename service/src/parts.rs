@@ -141,6 +141,7 @@ pub async fn create(db: &DatabaseConnection, main_id: i32, new: CreateTournament
         owner: Set(main.owner),
         max_picks_per_user: Set(picks),
         bench_size: Set(bench),
+        shared_slots: Set(new.shared_slots),
         scoring: Set(main.scoring),
         parent_id: Set(Some(main_id)),
     }

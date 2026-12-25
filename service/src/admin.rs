@@ -83,6 +83,7 @@ pub struct AdminTournament {
     owner_id: i32,
     max_picks_per_user: i32,
     bench_size: i32,
+    shared_slots: bool,
     parent_id: Option<i32>,
     divisions: Vec<Division>,
     participants: usize,
@@ -166,6 +167,9 @@ pub struct TournamentSettings {
     owner_id: i32,
     max_picks_per_user: i32,
     bench_size: i32,
+    /// Whether `max_picks_per_user` is for all divisions together. None changes nothing
+    #[serde(default)]
+    shared_slots: Option<bool>,
     divisions: Vec<Division>,
     /// Whether to remove the picks whose slot or division disappears
     #[serde(default)]
@@ -353,6 +357,7 @@ pub async fn overview(db: &DatabaseConnection) -> Result<Overview> {
                 owner_id: t.owner,
                 max_picks_per_user: t.max_picks_per_user,
                 bench_size: t.bench_size,
+                shared_slots: t.shared_slots,
                 parent_id: t.parent_id,
             })
             .collect(),
@@ -576,6 +581,7 @@ pub async fn tournament_settings(db: &impl ConnectionTrait, id: i32) -> Result<T
         owner_id: tournament.owner,
         max_picks_per_user: tournament.max_picks_per_user,
         bench_size: tournament.bench_size,
+        shared_slots: Some(tournament.shared_slots),
         // Always in the same order
         divisions: [Division::MPO, Division::FPO]
             .into_iter()
@@ -632,6 +638,8 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
             "A sub-tournament has the same owner as its main tournament. Change it there",
         ));
     }
+    let shared = new.shared_slots.unwrap_or(tournament.shared_slots);
+    let renumber = shared != tournament.shared_slots;
     let mut tournament = tournament.into_active_model();
     find_user(&txn, new.owner_id).await?;
     let mut picks = fantasy_pick::Entity::find()
@@ -641,7 +649,8 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
         .map_err(db_error)?;
     if new.remove_picks {
         let (fit, gone): (Vec<_>, Vec<_>) = picks.into_iter().partition(|p| {
-            p.pick_number <= new.max_picks_per_user && divisions.contains(&p.division.clone().into())
+            (renumber || p.pick_number <= new.max_picks_per_user)
+                && divisions.contains(&p.division.clone().into())
         });
         picks = fit;
         fantasy_pick::Entity::delete_many()
@@ -650,7 +659,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
             .await
             .map_err(db_error)?;
     }
-    if picks.iter().any(|p| p.pick_number > new.max_picks_per_user) {
+    if !renumber && picks.iter().any(|p| p.pick_number > new.max_picks_per_user) {
         return Err(GenericError::Conflict(
             "Someone has a pick in a slot that would disappear. Remove it first",
         ));
@@ -664,8 +673,24 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
         ));
     }
 
+    if renumber {
+        let gone =
+            crate::roster::renumber(&txn, picks, shared, new.max_picks_per_user, new.bench_size).await?;
+        if !gone.is_empty() && !new.remove_picks {
+            return Err(GenericError::Conflict(
+                "Someone has more picks than there would be room for. Remove them first",
+            ));
+        }
+        fantasy_pick::Entity::delete_many()
+            .filter(fantasy_pick::Column::Id.is_in(gone))
+            .exec(&txn)
+            .await
+            .map_err(db_error)?;
+    }
+
     tournament.name = Set(name);
     tournament.owner = Set(new.owner_id);
+    tournament.shared_slots = Set(shared);
     tournament.max_picks_per_user = Set(new.max_picks_per_user);
     tournament.bench_size = Set(new.bench_size);
     tournament.update(&txn).await.map_err(db_error)?;
@@ -858,7 +883,16 @@ pub async fn set_pick(db: &DatabaseConnection, tournament_id: i32, pick: SetPick
     if !(1..=tournament.max_picks_per_user).contains(&pick.slot) {
         return Err(GenericError::BadRequest("There is no such slot"));
     }
-    let division: sea_orm_active_enums::Division = pick.division.into();
+    // The player decides the division when it does not matter for the slot
+    let pick_division = if tournament.shared_slots {
+        if !crate::player_exists(&txn, pick.pdga_number).await {
+            return Err(GenericError::BadRequest(UNKNOWN_PLAYER));
+        }
+        crate::dto::division_in(&txn, pick.pdga_number, tournament_id).await?
+    } else {
+        pick.division
+    };
+    let division: sea_orm_active_enums::Division = pick_division.into();
     let has_division = fantasy_tournament_division::Entity::find()
         .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(tournament_id))
         .filter(fantasy_tournament_division::Column::Division.eq(division))
@@ -890,8 +924,9 @@ pub async fn set_pick(db: &DatabaseConnection, tournament_id: i32, pick: SetPick
         pdga_number: pick.pdga_number,
         name: None,
         benched: false,
+        division: None,
     }
-    .change_or_insert(&txn, pick.user_id, tournament_id, pick.division)
+    .change_or_insert(&txn, pick.user_id, tournament_id, pick_division)
     .await?;
     refresh_bench(&txn, tournament_id).await?;
     commit(txn).await

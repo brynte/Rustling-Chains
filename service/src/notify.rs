@@ -201,9 +201,9 @@ fn slots(missing: &[Missing]) -> String {
         .iter()
         .map(|m| {
             let division = match m.division {
-                Division::MPO => "MPO ",
-                Division::FPO => "FPO ",
-                Division::Unknown => "",
+                Some(Division::MPO) => "MPO ",
+                Some(Division::FPO) => "FPO ",
+                Some(Division::Unknown) | None => "",
             };
             let s = if m.empty == 1 { "" } else { "s" };
             format!("{} empty {division}slot{s}", m.empty)
@@ -431,9 +431,10 @@ mod tests {
     #[test]
     fn counts_slots() {
         let m = |division, empty| Missing { division, empty };
-        assert_eq!(slots(&[m(Division::MPO, 1)]), "1 empty MPO slot");
+        assert_eq!(slots(&[m(Some(Division::MPO), 1)]), "1 empty MPO slot");
+        assert_eq!(slots(&[m(None, 2)]), "2 empty slots");
         assert_eq!(
-            slots(&[m(Division::MPO, 2), m(Division::FPO, 1)]),
+            slots(&[m(Some(Division::MPO), 2), m(Some(Division::FPO), 1)]),
             "2 empty MPO slots and 1 empty FPO slot"
         );
     }

@@ -121,6 +121,7 @@ pub(crate) async fn add_pick(
             pdga_number,
             name: None,
             benched: false,
+            division: None,
         };
 
         let txn = db

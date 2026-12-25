@@ -21,6 +21,9 @@ mod m20261225_240000_competition_end_date;
 mod m20261225_250000_score_changes;
 mod m20261225_260000_mailed_invitations;
 mod m20261225_270000_invite_links;
+mod m20261225_280000_shared_slots;
+mod m20261225_290000_competition_lists;
+mod m20261225_300000_planned_drafts;
 mod macros;
 
 pub struct Migrator;
@@ -50,6 +53,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_250000_score_changes::Migration),
             Box::new(m20261225_260000_mailed_invitations::Migration),
             Box::new(m20261225_270000_invite_links::Migration),
+            Box::new(m20261225_280000_shared_slots::Migration),
+            Box::new(m20261225_290000_competition_lists::Migration),
+            Box::new(m20261225_300000_planned_drafts::Migration),
         ]
     }
 }

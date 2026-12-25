@@ -4,6 +4,7 @@ use crate::api::{Api, Load, Submit};
 use crate::create_dialog::{CreateDialog, Outcome};
 use crate::event_picker::EventPicker;
 use crate::invite_dialog::InviteDialog;
+use crate::list_dialog::{self, ListDialog};
 use crate::live::{self, Ticker};
 use crate::route::Route;
 use crate::settings_dialog::{self, SettingsDialog};
@@ -39,6 +40,8 @@ pub struct TournamentPage {
     tab: Tab,
     invite: Option<InviteDialog>,
     add: Option<(EventPicker, Submit)>,
+    /// Adding all of a ready-made list.
+    list: Option<ListDialog>,
     parts: Load<Parts>,
     new_sub: Option<CreateDialog>,
     settings: Option<SettingsDialog>,
@@ -73,6 +76,7 @@ impl TournamentPage {
             tab: Tab::Standings,
             invite: None,
             add: None,
+            list: None,
             parts: Load::new(api.get(&parts_path(id))),
             new_sub: None,
             settings: None,
@@ -185,6 +189,7 @@ impl TournamentPage {
         }
         self.invite_dialog(ui.ctx(), cx);
         self.add_dialog(ui.ctx(), cx);
+        self.list_dialog(ui.ctx(), cx);
         self.new_sub_dialog(ui.ctx(), cx);
         self.settings_dialog(ui.ctx(), cx);
         self.remove_dialog(ui.ctx(), cx);
@@ -378,7 +383,11 @@ impl TournamentPage {
                     .filter_map(|w| w.event.map(|e| e as i32)),
             )
             .collect();
+        let mut whole_list = false;
         let ((remove, (send, cancel)), close) = widgets::dialog(ctx, picker.title(), |ui| {
+            if picker.placeholder().is_none() {
+                whole_list = ui.button("Add a ready-made list").clicked();
+            }
             ui.add_enabled_ui(!submit.busy(), |ui| picker.show(ui, &added));
             let remove = picker.placeholder().is_some_and(|_| {
                 ui.separator();
@@ -394,7 +403,10 @@ impl TournamentPage {
                 widgets::dialog_buttons(ui, picker.button(), ready, submit.busy()),
             )
         });
-        if let (true, Some(id)) = (remove, picker.placeholder()) {
+        if whole_list {
+            self.add = None;
+            self.list = Some(ListDialog::new(cx));
+        } else if let (true, Some(id)) = (remove, picker.placeholder()) {
             submit.start(
                 cx.api
                     .delete(&format!("/fantasy-tournament/{}/placeholder/{id}", self.id)),
@@ -405,6 +417,28 @@ impl TournamentPage {
         } else if (cancel || close) && !submit.busy() {
             self.add = None;
         }
+    }
+}
+
+impl TournamentPage {
+    fn list_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
+        let Some(dialog) = &mut self.list else {
+            return;
+        };
+        // Until it is known what the tournament has, nothing can be told apart
+        let Some(there) = self.competitions.ok() else {
+            return;
+        };
+        match dialog.show(ctx, cx, self.id, there) {
+            list_dialog::Outcome::Open => return,
+            list_dialog::Outcome::Closed => {}
+            list_dialog::Outcome::Add(all) => {
+                for work in all {
+                    cx.background.add(cx.api, work);
+                }
+            }
+        }
+        self.list = None;
     }
 }
 

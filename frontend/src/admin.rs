@@ -2,6 +2,7 @@
 
 use crate::admin_dialog::{Dialog, Editor};
 use crate::api::Load;
+use crate::list_admin::ListAdmin;
 use crate::route::Route;
 use crate::theme;
 use crate::types::{is_placeholder, AdminCompetition, Overview};
@@ -15,6 +16,7 @@ enum Tab {
     Users,
     Tournaments,
     Competitions,
+    Lists,
 }
 
 pub struct AdminPage {
@@ -22,6 +24,7 @@ pub struct AdminPage {
     overview: Load<Overview>,
     search: String,
     editor: Editor,
+    lists: ListAdmin,
 }
 
 impl AdminPage {
@@ -31,6 +34,7 @@ impl AdminPage {
             overview: Load::new(cx.api.get(OVERVIEW)),
             search: String::new(),
             editor: Editor::default(),
+            lists: ListAdmin::new(cx),
         }
     }
 
@@ -43,6 +47,7 @@ impl AdminPage {
         let editor = &mut self.editor;
         let tab = &mut self.tab;
         let search = &mut self.search;
+        let lists = &mut self.lists;
         let mut changed = false;
         widgets::loaded(ui, &self.overview, |ui, all| {
             ui.horizontal_wrapped(|ui| {
@@ -53,6 +58,7 @@ impl AdminPage {
                 ] {
                     ui.selectable_value(tab, one, format!("{name} ({count})"));
                 }
+                ui.selectable_value(tab, Tab::Lists, "Competition lists");
             });
             ui.horizontal_wrapped(|ui| {
                 ui.add(widgets::field(search).hint_text("Search").desired_width(200.0));
@@ -63,6 +69,7 @@ impl AdminPage {
             let wanted = search.trim().to_lowercase();
             let hit = |texts: &[&str]| texts.iter().any(|t| t.to_lowercase().contains(&wanted));
             match tab {
+                Tab::Lists => lists.show(ui, cx, &wanted),
                 Tab::Users => {
                     for u in &all.users {
                         let email = u.email.as_deref().unwrap_or("No e-mail address yet");
@@ -93,11 +100,15 @@ impl AdminPage {
                             .and_then(|p| all.tournaments.iter().find(|t| t.id == p));
                         let part = main.map_or(String::new(), |m| format!("Part of {} · ", m.name));
                         let under = format!(
-                            "{part}Owner {owner} · {} · {} · {} picks, {} on the bench",
+                            "{part}Owner {owner} · {} · {} · {}",
                             count(t.participants, "participant"),
                             count(t.competitions.len(), "competition"),
-                            t.max_picks_per_user,
-                            t.bench_size,
+                            crate::roster_fields::describe(
+                                t.max_picks_per_user,
+                                t.bench_size,
+                                t.shared_slots,
+                                t.divisions.len()
+                            ),
                         );
                         if widgets::row(ui, &t.name, &under, None).clicked() {
                             *cx.go = Some(Route::AdminTournament(t.id));

@@ -2,12 +2,14 @@
 //! it goes on, and the teams.
 
 use crate::api::{Api, Load, Submit};
+use crate::draft_plan;
 use crate::draft_setup::Setup;
 use crate::route::Route;
 use crate::status::countdown;
 use crate::theme;
 use crate::types::{
-    Division, Draft, DraftModel, DraftPageData, DraftStatus, Participant, PoolPlayer, Tournament,
+    Division, Draft, DraftModel, DraftPageData, DraftStatus, Participant, PlannedDraft, PoolPlayer,
+    Tournament,
 };
 use crate::widgets::{self, Cx};
 use egui::{Color32, RichText, Ui};
@@ -162,6 +164,9 @@ impl DraftPage {
                     return;
                 }
                 let page = page.clone();
+                if let Some(plan) = &page.planned {
+                    self.planned(ui, cx, plan, control);
+                }
                 match &page.draft {
                     Some(d) if !self.again => self.draft(ui, cx, d, control, now),
                     _ => self.before(ui, cx, &page, control),
@@ -183,12 +188,41 @@ impl DraftPage {
         self.confirm_dialog(ui.ctx(), cx);
     }
 
+    /// When it starts by itself, or why it did not.
+    fn planned(&mut self, ui: &mut Ui, cx: &mut Cx, plan: &PlannedDraft, control: bool) {
+        let mut off = false;
+        let ready = !self.submit.busy();
+        match &plan.problem {
+            None => {
+                off = draft_plan::panel(ui, "The draft starts in", plan.starts_at, |ui| {
+                    control && ui.add_enabled(ready, egui::Button::new("Call it off")).clicked()
+                });
+            }
+            Some(problem) if control => {
+                widgets::error(ui, &format!("The draft could not start as planned: {problem}."));
+                off = ui
+                    .add_enabled(ready, egui::Button::new("Remove the plan"))
+                    .clicked();
+            }
+            Some(_) => {}
+        }
+        if off {
+            self.submit.start(cx.api.delete(&self.path("/plan")));
+        }
+        ui.add_space(6.0);
+    }
+
     fn before(&mut self, ui: &mut Ui, cx: &mut Cx, page: &DraftPageData, control: bool) {
         if !control {
             widgets::muted(
                 ui,
-                "The draft has not started. The owner of the tournament starts it. Meanwhile, make a list of \
-                 the players you want: the first one who is free is picked if you run out of time.",
+                if page.planned.as_ref().is_some_and(|p| p.problem.is_none()) {
+                    "Make a list of the players you want: the first one who is free is picked if you run out \
+                     of time."
+                } else {
+                    "The draft has not started. The owner of the tournament starts it. Meanwhile, make a list \
+                     of the players you want: the first one who is free is picked if you run out of time."
+                },
             );
             ui.add_space(6.0);
             self.lists(ui, cx, None);
@@ -205,9 +239,14 @@ impl DraftPage {
         if let Some(e) = &self.submit.error {
             widgets::error(ui, e);
         }
-        if let Some(body) = start {
-            let path = self.path("/start");
-            self.submit.start(cx.api.post(&path, Some(&body)));
+        if let Some((draft, at)) = start {
+            self.submit.start(match at {
+                Some(at) => {
+                    let body = json!({"starts_at": at, "draft": draft});
+                    cx.api.post(&self.path("/plan"), Some(&body))
+                }
+                None => cx.api.post(&self.path("/start"), Some(&draft)),
+            });
         }
         ui.add_space(14.0);
         self.lists(ui, cx, None);

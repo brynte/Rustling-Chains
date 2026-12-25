@@ -223,6 +223,7 @@ impl Dialog {
                         "owner_id": t.owner_id,
                         "max_picks_per_user": t.max_picks_per_user,
                         "bench_size": t.bench_size,
+                        "shared_slots": t.shared_slots,
                         "divisions": t.divisions,
                     }),
                 )
@@ -374,14 +375,13 @@ impl Dialog {
                 let mut owner = Some(t.owner_id);
                 user_box(ui, all, &mut owner, all.users.iter().map(|u| u.id));
                 t.owner_id = owner.unwrap_or(t.owner_id);
-                ui.horizontal(|ui| {
-                    ui.label("Picks per player");
-                    ui.add(egui::DragValue::new(&mut t.max_picks_per_user).range(1..=50));
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Of them on the bench");
-                    ui.add(egui::DragValue::new(&mut t.bench_size).range(0..=t.max_picks_per_user - 1));
-                });
+                crate::roster_fields::show(
+                    ui,
+                    &mut t.max_picks_per_user,
+                    &mut t.bench_size,
+                    &mut t.shared_slots,
+                    t.divisions.len(),
+                );
                 ui.horizontal(|ui| {
                     ui.label("Divisions");
                     for d in Division::ALL {
@@ -431,7 +431,7 @@ impl Dialog {
             } => {
                 if id.is_none() {
                     user_box(ui, all, user, members.iter().copied());
-                    if tournament.divisions.len() > 1 {
+                    if tournament.divisions.len() > 1 && !tournament.shared_slots {
                         widgets::choice(ui, division, &tournament.divisions, Division::label);
                     }
                     ui.horizontal(|ui| {

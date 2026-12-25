@@ -16,6 +16,7 @@ use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use account::*;
 use admin::*;
 use authenticate::*;
+use competition_list::*;
 use draft::*;
 use invitation::*;
 use live::*;
@@ -24,6 +25,7 @@ use notifications::*;
 use parts::*;
 use placeholder::*;
 use query::*;
+use roster::*;
 use scoring::*;
 use service::*;
 use settings::*;
@@ -31,6 +33,7 @@ use settings::*;
 pub mod account;
 pub mod admin;
 pub mod authenticate;
+pub mod competition_list;
 pub mod draft;
 pub mod invitation;
 pub mod live;
@@ -39,6 +42,7 @@ pub mod notifications;
 pub mod parts;
 pub mod placeholder;
 pub mod query;
+pub mod roster;
 pub mod scoring;
 pub mod settings;
 pub mod utils;
@@ -123,6 +127,16 @@ pub fn routes() -> Vec<Route> {
         get_invite_link,
         make_invite_link,
         remove_invite_link,
+        get_roster,
+        plan_draft,
+        remove_draft_plan,
+        competition_lists,
+        create_competition_list,
+        rename_competition_list,
+        delete_competition_list,
+        add_to_competition_list,
+        remove_from_competition_list,
+        save_roster,
         get_scoring,
         set_scoring,
         connect_placeholder,

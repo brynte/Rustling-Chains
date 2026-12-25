@@ -48,6 +48,25 @@ pub enum TournamentError {
     NotFound(&'static str),
 }
 
+impl GenericError {
+    /// What the user is told.
+    pub fn text(&self) -> &'static str {
+        match self {
+            Self::UnknownCompetition(t)
+            | Self::UnknownError(t)
+            | Self::PdgaGaveUp(t)
+            | Self::NotPermitted(t)
+            | Self::ViolatesForeignKey(t)
+            | Self::UniqueError(t)
+            | Self::CheckError(t)
+            | Self::NotFound(t)
+            | Self::Conflict(t)
+            | Self::BadRequest(t) => t,
+            _ => "Something went wrong",
+        }
+    }
+}
+
 impl From<TournamentError> for GenericError {
     fn from(e: TournamentError) -> Self {
         Self::TournamentError(e)

@@ -1,4 +1,5 @@
-//! A participant's picks in one division; the user's own can be changed.
+//! A participant's picks, in one division or in all when they share the slots;
+//! the user's own can be changed.
 
 use crate::api::{Api, Load, Submit};
 use crate::status;
@@ -15,6 +16,7 @@ pub struct PicksPage {
     divisions: Load<Vec<Division>>,
     max_picks: Load<i32>,
     status: Load<TournamentStatus>,
+    /// None before it is known, and when the divisions share the slots.
     division: Option<Division>,
     picks: Option<Load<Picks>>,
     /// The picks as edited: each with the text of its number field.
@@ -48,19 +50,19 @@ impl PicksPage {
         }
     }
 
-    fn path(&self, division: Division) -> String {
-        format!(
-            "/fantasy-tournament/{}/user/{}/picks/div/{}",
-            self.tournament,
-            self.user,
-            division.label()
-        )
+    /// `division` is None for all of them.
+    fn path(&self, division: Option<Division>) -> String {
+        let base = format!("/fantasy-tournament/{}/user/{}", self.tournament, self.user);
+        match division {
+            Some(d) => format!("{base}/picks/div/{}", d.label()),
+            None => format!("{base}/roster"),
+        }
     }
 
-    fn fetch(&mut self, cx: &Cx, division: Division) {
+    fn fetch(&mut self, cx: &Cx, division: Option<Division>) {
         let pending = cx.api.get(&self.path(division));
         match &mut self.picks {
-            Some(picks) if self.division == Some(division) => picks.reload(pending),
+            Some(picks) if self.division == division => picks.reload(pending),
             _ => {
                 self.picks = Some(Load::new(pending));
                 self.draft.clear();
@@ -68,7 +70,7 @@ impl PicksPage {
                 self.save = Submit::default();
             }
         }
-        self.division = Some(division);
+        self.division = division;
     }
 
     fn changed(&self) -> bool {
@@ -84,13 +86,16 @@ impl PicksPage {
         self.participants.poll(cx.api);
         self.max_picks.poll(cx.api);
         self.status.poll(cx.api);
-        if self.divisions.poll(cx.api) {
+        self.divisions.poll(cx.api);
+        if self.picks.is_none() && self.status.get().is_some() {
             let first = self
                 .divisions
                 .ok()
                 .and_then(|l| l.iter().copied().find(|d| *d != Division::Unknown));
-            if let Some(division) = first {
-                self.fetch(cx, division);
+            if self.status.ok().is_some_and(|s| s.shared_slots) {
+                self.fetch(cx, None);
+            } else if first.is_some() {
+                self.fetch(cx, first);
             }
         }
         if self.picks.as_mut().is_some_and(|p| p.poll(cx.api)) {
@@ -106,9 +111,7 @@ impl PicksPage {
         }
         if self.save.poll(cx.api) {
             cx.toasts.add(ui.ctx(), "Picks saved");
-            if let Some(d) = self.division {
-                self.fetch(cx, d);
-            }
+            self.fetch(cx, self.division);
         }
 
         let name = self
@@ -139,7 +142,7 @@ impl PicksPage {
         if let Some(Err(e)) = self.divisions.get() {
             widgets::error(ui, e);
         }
-        if divisions.len() > 1 {
+        if divisions.len() > 1 && self.division.is_some() {
             // Changing division would throw away what was not saved.
             let locked = self.changed() || self.save.busy();
             let mut choice = self.division;
@@ -155,14 +158,14 @@ impl PicksPage {
                     }
                 }
             });
-            if let Some(d) = choice.filter(|_| choice != self.division) {
-                self.fetch(cx, d);
+            if choice != self.division {
+                self.fetch(cx, choice);
             }
         }
 
         let own = match self.picks.as_ref().map(|p| p.get()) {
             None | Some(None) => {
-                if self.divisions.get().is_none() || self.picks.is_some() {
+                if self.divisions.get().is_none() || self.status.get().is_none() || self.picks.is_some() {
                     ui.spinner();
                 }
                 return;
@@ -192,6 +195,7 @@ impl PicksPage {
 
     fn list(&mut self, ui: &mut Ui, cx: &Cx, own: bool, editable: bool, can_trade: bool) {
         let count = self.draft.len();
+        let all = self.division.is_none();
         let mut swap = None;
         for (i, (pick, text)) in self.draft.iter_mut().enumerate() {
             egui::Frame::new()
@@ -228,6 +232,9 @@ impl PicksPage {
                                 };
                                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                                 let mut under = format!("Slot {}", pick.slot);
+                                if let Some(d) = pick.division.filter(|_| all && same) {
+                                    under += &format!(" · {}", d.label());
+                                }
                                 if !own {
                                     under += &format!(" · PDGA #{}", pick.pdga_number);
                                 }
@@ -267,7 +274,7 @@ impl PicksPage {
                 editable && changed && problem.is_none(),
                 widgets::primary_button("Save picks"),
             );
-            if let (true, Some(numbers), Some(division)) = (save.clicked(), &numbers, self.division) {
+            if let (true, Some(numbers)) = (save.clicked(), &numbers) {
                 let picks: Vec<Pick> = self
                     .draft
                     .iter()
@@ -278,7 +285,8 @@ impl PicksPage {
                         ..p.clone()
                     })
                     .collect();
-                self.save.start(cx.api.post(&self.path(division), Some(&picks)));
+                self.save
+                    .start(cx.api.post(&self.path(self.division), Some(&picks)));
             }
             if ui
                 .add_enabled(editable && changed, egui::Button::new("Undo"))
@@ -310,7 +318,9 @@ impl PicksPage {
     }
 
     fn add_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
-        let (Some((number, submit)), Some(division)) = (&mut self.add, self.division) else {
+        let path = self.path(self.division);
+        let division = self.division;
+        let Some((number, submit)) = &mut self.add else {
             return;
         };
         if submit.poll(cx.api) {
@@ -321,7 +331,10 @@ impl PicksPage {
             return;
         }
         let ((send, cancel), close) = widgets::dialog(ctx, "Add pick", |ui| {
-            ui.label(format!("PDGA number of the {} player", division.label()));
+            ui.label(match division {
+                Some(d) => format!("PDGA number of the {} player", d.label()),
+                None => "PDGA number of the player, from any division".to_owned(),
+            });
             let field = ui.add(widgets::field(number).desired_width(f32::INFINITY));
             if number.is_empty() && ui.memory(|m| m.focused().is_none()) {
                 field.request_focus();
@@ -348,13 +361,19 @@ impl PicksPage {
         });
         if let (true, Ok(n)) = (send, number.trim().parse::<i32>()) {
             let slot = free_slot(&self.saved);
-            let path = format!(
-                "/fantasy-tournament/{}/user/{}/picks/div/{}/{slot}/{n}",
-                self.tournament,
-                self.user,
-                division.label()
-            );
-            submit.start(cx.api.put(&path));
+            submit.start(match division {
+                Some(_) => cx.api.put(&format!("{path}/{slot}/{n}")),
+                None => {
+                    let pick = Pick {
+                        slot,
+                        pdga_number: n,
+                        name: None,
+                        benched: false,
+                        division: None,
+                    };
+                    cx.api.post(&path, Some(&[pick]))
+                }
+            });
         } else if (cancel || close) && !submit.busy() {
             self.add = None;
         }
@@ -416,6 +435,7 @@ mod tests {
             pdga_number,
             name: None,
             benched,
+            division: None,
         }
     }
 

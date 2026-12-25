@@ -5,7 +5,8 @@ use chrono::TimeZone;
 use chrono::Utc;
 use chrono_tz::Tz;
 use entity::{
-    fantasy_pick, player, player_division_in_fantasy_tournament, player_trade, sea_orm_active_enums,
+    fantasy_pick, fantasy_tournament_division, player, player_division_in_fantasy_tournament, player_trade,
+    sea_orm_active_enums,
 };
 use itertools::Itertools;
 use rayon::prelude::*;
@@ -27,7 +28,63 @@ pub struct FantasyPick {
     pub name: Option<String>,
     #[serde(default)]
     pub benched: bool,
+    /// Only told, never read
+    #[serde(default)]
+    pub division: Option<Division>,
 }
+
+/// The division that a player has in a tournament. The tournament must have it.
+pub(crate) async fn division_in(
+    db: &impl ConnectionTrait,
+    pdga_number: i32,
+    tournament_id: i32,
+) -> Result<Division, GenericError> {
+    if !player_exists(db, pdga_number).await {
+        return Err(PlayerError::NotFound.into());
+    }
+    let actual_player_div =
+        super::super::get_player_division_in_tournament(db, pdga_number, tournament_id).await;
+
+    let division: Division = match actual_player_div {
+        Err(_) => Err(GenericError::UnknownError("Unable to get player division")),
+        Ok(None) => {
+            if let Some(division) = crate::pool::division_of(db, pdga_number).await? {
+                Ok(division)
+            } else if let Ok(Some(player)) = player::Entity::find_by_id(pdga_number).one(db).await {
+                if let Ok(Some(div)) = player
+                    .find_related(player_division_in_fantasy_tournament::Entity)
+                    .all(db)
+                    .await
+                    .map(|divs| divs.first().cloned())
+                {
+                    Ok(div.division.into())
+                } else {
+                    Err(GenericError::UnknownError("Unable to get player division"))
+                }
+            } else {
+                Err(GenericError::UnknownError("Unable to get player division"))
+            }
+        }
+        Ok(Some(v)) => Ok(v),
+    }?;
+    let tournament_has_it = fantasy_tournament_division::Entity::find()
+        .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(
+            fantasy_tournament_division::Column::Division
+                .eq::<sea_orm_active_enums::Division>((&division).into()),
+        )
+        .one(db)
+        .await
+        .map_err(|_| GenericError::UnknownError("Unable to get the divisions"))?
+        .is_some();
+    if !tournament_has_it {
+        return Err(GenericError::Conflict(
+            "The tournament does not have the player's division",
+        ));
+    }
+    Ok(division)
+}
+
 impl FantasyPick {
     pub async fn change_or_insert(
         &self,
@@ -36,45 +93,13 @@ impl FantasyPick {
         tournament_id: i32,
         div: Division,
     ) -> Result<(), GenericError> {
-        if !player_exists(db, self.pdga_number).await {
-            return Err(PlayerError::NotFound.into());
-        }
-        let actual_player_div =
-            super::super::get_player_division_in_tournament(db, self.pdga_number, tournament_id).await;
-
-        let actual_player_div: Division = match actual_player_div {
-            Err(_) => Err(GenericError::UnknownError("Unable to get player division")),
-            Ok(None) => {
-                if let Some(division) = crate::pool::division_of(db, self.pdga_number).await? {
-                    Ok(division)
-                } else if let Ok(Some(player)) = player::Entity::find_by_id(self.pdga_number).one(db).await {
-                    if let Ok(Some(div)) = player
-                        .find_related(player_division_in_fantasy_tournament::Entity)
-                        .all(db)
-                        .await
-                        .map(|divs| divs.first().cloned())
-                    {
-                        Ok(div.division.into())
-                    } else {
-                        Err(GenericError::UnknownError("Unable to get player division"))
-                    }
-                } else {
-                    Err(GenericError::UnknownError("Unable to get player division"))
-                }
-            }
-            Ok(Some(v)) => Ok(v),
-        }?;
-
+        let actual_player_div = division_in(db, self.pdga_number, tournament_id).await?;
         if !actual_player_div.eq(&div) {
             Err(GenericError::Conflict("Player division does not match division"))?
         }
 
         self.insert(db, user_id, tournament_id, actual_player_div).await?;
         Ok(())
-    }
-
-    async fn is_benched(&self, db: &impl ConnectionTrait, tournament_id: i32) -> Result<bool, GenericError> {
-        Ok(self.slot > (super::super::get_tournament_bench_limit(db, tournament_id).await?))
     }
 
     async fn insert(
@@ -84,6 +109,12 @@ impl FantasyPick {
         tournament_id: i32,
         division: Division,
     ) -> Result<(), GenericError> {
+        let tournament = crate::query::get_fantasy_tournament_model(db, tournament_id)
+            .await?
+            .ok_or(GenericError::NotFound("Tournament not found"))?;
+        if !(1..=tournament.max_picks_per_user).contains(&self.slot) {
+            return Err(GenericError::BadRequest("There is no such slot"));
+        }
         let mut new_pick = fantasy_pick::ActiveModel {
             id: NotSet,
             user: Set(user_id),
@@ -91,12 +122,15 @@ impl FantasyPick {
             player: Set(self.pdga_number),
             fantasy_tournament_id: Set(tournament_id),
             division: Set((&division).into()),
-            benched: Set(self.is_benched(db, tournament_id).await?),
+            benched: Set(self.slot > tournament.max_picks_per_user - tournament.bench_size),
         };
-        let column_filter = fantasy_pick::Column::User
+        let mut column_filter = fantasy_pick::Column::User
             .eq(user_id)
-            .and(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
-            .and(fantasy_pick::Column::Division.eq::<sea_orm_active_enums::Division>(division.into()));
+            .and(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id));
+        if !tournament.shared_slots {
+            column_filter = column_filter
+                .and(fantasy_pick::Column::Division.eq::<sea_orm_active_enums::Division>(division.into()));
+        }
 
         let possible_prev_pick = fantasy_pick::Entity::find()
             .filter(
@@ -122,6 +156,7 @@ impl FantasyPick {
                     .is_some_and(|num| num != self.slot)
                 {
                     previous_placement_of_player.player = Set(other_pick.player.clone().take().unwrap());
+                    previous_placement_of_player.division = Set(other_pick.division.clone().take().unwrap());
                     other_pick.clone().delete(db).await.map_err(|e| {
                         warn!("Unable to insert pick: {:#?}", e);
                         GenericError::UnknownError("Unable to insert pick")
@@ -182,6 +217,7 @@ impl FantasyPick {
                         GenericError::UnknownError("Unable to insert pick")
                     })?;
                     previous_placement_of_player.pick_number = Set(self.slot);
+                    previous_placement_of_player.benched = new_pick.benched.clone();
                     previous_placement_of_player.save(db).await.map_err(|e| {
                         warn!("Unable to insert pick: {:#?}", e);
                         GenericError::UnknownError("Unable to insert pick")
@@ -239,6 +275,7 @@ impl FantasyPick {
                     GenericError::UnknownError("Unable to insert pick")
                 })?;
                 other_pick.player = Set(self.pdga_number);
+                other_pick.division = Set((&division).into());
                 other_pick.save(db).await.map_err(|e| {
                     warn!("Unable to insert pick: {:#?}", e);
                     GenericError::UnknownError("Unable to insert pick")

@@ -83,6 +83,7 @@ pub struct CreateTournament {
     pub name: String,
     pub max_picks_per_user: i32,
     pub amount_in_bench: i32,
+    pub shared_slots: bool,
     pub divisions: Vec<Division>,
 }
 
@@ -93,6 +94,8 @@ pub struct TournamentSettings {
     pub owner_id: i32,
     pub max_picks_per_user: i32,
     pub bench_size: i32,
+    /// The picks are for all divisions together, not for each.
+    pub shared_slots: bool,
     pub divisions: Vec<Division>,
     /// Whether to remove the picks whose slot or division disappears.
     pub remove_picks: bool,
@@ -169,6 +172,40 @@ impl Level {
             Self::CTier => "C-tier",
             Self::League => "League",
         }
+    }
+}
+
+/// Competitions that an admin has put together for owners to add in one go.
+#[derive(Clone, Debug, Deserialize)]
+pub struct CompetitionList {
+    pub id: i32,
+    pub name: String,
+    pub competitions: Vec<ListedCompetition>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct ListedCompetition {
+    pub id: i32,
+    /// None when it is not in PDGA's calendar yet.
+    pub event_id: Option<i32>,
+    pub name: String,
+    pub level: Level,
+    pub start_date: NaiveDate,
+    pub end_date: Option<NaiveDate>,
+}
+
+impl ListedCompetition {
+    pub fn about(&self) -> String {
+        let end = if self.event_id.is_none() {
+            " · Placeholder"
+        } else {
+            ""
+        };
+        format!(
+            "{} · {}{end}",
+            days(self.start_date, self.end_date),
+            self.level.label()
+        )
     }
 }
 
@@ -264,6 +301,8 @@ pub struct Pick {
     pub name: Option<String>,
     #[serde(default)]
     pub benched: bool,
+    #[serde(default)]
+    pub division: Option<Division>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -366,7 +405,8 @@ pub struct NextCompetition {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Missing {
-    pub division: Division,
+    /// None when any division will do.
+    pub division: Option<Division>,
     pub empty: i32,
 }
 
@@ -468,7 +508,9 @@ pub struct DraftSettings {
 #[derive(Clone, Debug, Deserialize)]
 pub struct Roster {
     pub name: String,
+    /// In every division, or in all when they are shared.
     pub slots: i32,
+    pub shared: bool,
     pub divisions: Vec<Division>,
     /// Those that exist now.
     pub picks: u64,
@@ -477,15 +519,40 @@ pub struct Roster {
 impl Roster {
     /// How many players each participant gets.
     pub fn size(&self) -> i32 {
-        self.slots * self.divisions.len() as i32
+        if self.shared {
+            self.slots
+        } else {
+            self.slots * self.divisions.len() as i32
+        }
+    }
+
+    /// How many of them have to be from these divisions.
+    pub fn needs(&self, divisions: &[Division]) -> usize {
+        let within = self.divisions.iter().filter(|d| divisions.contains(d)).count();
+        if !self.shared {
+            self.slots as usize * within
+        } else if within == self.divisions.len() {
+            self.slots as usize
+        } else {
+            0
+        }
     }
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StartDraft {
     #[serde(flatten)]
     pub settings: DraftSettings,
     pub remove_picks: bool,
+}
+
+/// A draft that starts by itself.
+#[derive(Clone, Debug, Deserialize)]
+pub struct PlannedDraft {
+    pub starts_at: DateTime<Utc>,
+    pub draft: StartDraft,
+    /// Why it did not start.
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
@@ -567,7 +634,7 @@ impl Draft {
         let has = self
             .picks
             .iter()
-            .filter(|p| p.user_id == user && p.roster == roster && p.division == division)
+            .filter(|p| p.user_id == user && p.roster == roster && (r.shared || p.division == division))
             .count();
         r.slots - has as i32
     }
@@ -606,6 +673,7 @@ pub struct DraftPageData {
     pub going_on_in: Option<i32>,
     /// As they are now: the tournament itself, and then its sub-tournaments.
     pub rosters: Vec<Roster>,
+    pub planned: Option<PlannedDraft>,
     pub wishes: Vec<i32>,
 }
 
@@ -635,6 +703,14 @@ impl PoolPlayer {
 }
 
 /// Where the user stands in a tournament before its next competition.
+/// A draft that will start by itself.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DraftSoon {
+    /// The main tournament, when its draft fills the roster of this one too.
+    pub tournament_id: i32,
+    pub starts_at: DateTime<Utc>,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct TournamentStatus {
     pub tournament_id: i32,
@@ -644,9 +720,12 @@ pub struct TournamentStatus {
     pub member: bool,
     /// Set while a draft is going on.
     pub draft: Option<DraftNow>,
+    pub draft_soon: Option<DraftSoon>,
     pub window: ExchangeWindow,
     /// A draft would open the window.
     pub opens_after_draft: bool,
+    /// The divisions share the slots of a roster.
+    pub shared_slots: bool,
     pub running: Option<String>,
     pub next: Option<NextCompetition>,
     pub missing: Vec<Missing>,
@@ -734,6 +813,7 @@ pub struct AdminTournament {
     pub owner_id: i32,
     pub max_picks_per_user: i32,
     pub bench_size: i32,
+    pub shared_slots: bool,
     pub parent_id: Option<i32>,
     pub divisions: Vec<Division>,
     pub participants: usize,

@@ -221,6 +221,20 @@ impl EventPicker {
         }
     }
 
+    /// Ready for another one, with the same tier and filters.
+    pub fn next(&mut self) {
+        self.search.clear();
+        self.event = None;
+        match &mut self.source {
+            Source::List => {}
+            Source::Number(number) => number.clear(),
+            Source::Placeholder { name, date } => {
+                name.clear();
+                date.clear();
+            }
+        }
+    }
+
     /// The placeholder being connected, if that is what this is for.
     pub fn placeholder(&self) -> Option<i32> {
         self.connect.as_ref().map(|c| c.id)

@@ -4,6 +4,8 @@ pub mod prelude;
 
 pub mod competition;
 pub mod competition_in_fantasy_tournament;
+pub mod competition_in_list;
+pub mod competition_list;
 pub mod draft;
 pub mod draft_wish;
 pub mod fantasy_pick;
@@ -17,6 +19,7 @@ pub mod notification;
 pub mod password_reset;
 pub mod phantom_competition;
 pub mod phantom_competition_in_fantasy_tournament;
+pub mod planned_draft;
 pub mod player;
 pub mod player_division_in_fantasy_tournament;
 pub mod player_in_competition;
