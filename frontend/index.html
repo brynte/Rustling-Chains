@@ -46,6 +46,24 @@
 </head>
 <body>
   <canvas id="canvas"></canvas>
+  <script>
+    // All of egui's text fields type through one invisible <input> that it puts
+    // next to the canvas. Password managers must leave it alone: the login has a
+    // form of its own. Bitwarden always skips search fields, but data-bwignore
+    // only if the user has turned that on. Changed the moment the field appears,
+    // before an extension has looked at it.
+    new MutationObserver((_, seen) => {
+      const agent = document.querySelector('#canvas ~ input');
+      if (!agent) return;
+      seen.disconnect();
+      agent.type = 'search';
+      agent.style.appearance = 'none';
+      for (const [name, value] of [['autocomplete', 'off'], ['enterkeyhint', 'done'],
+        ['data-bwignore', 'true'], ['data-1p-ignore', 'true'], ['data-lpignore', 'true'],
+        ['data-form-type', 'other']])
+        agent.setAttribute(name, value);
+    }).observe(document.body, { childList: true });
+  </script>
   <div id="loading">Loading…</div>
   <!-- login_form.rs sets data-mode: login, register, forgot or reset. The first
        button is the one Enter presses, so it serves every mode. -->

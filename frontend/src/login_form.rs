@@ -1,5 +1,7 @@
 //! The login is a real `<form>` in index.html, laid over the canvas, so that
 //! browsers and password managers see it (egui's fields are only pixels).
+//! It is in the page only while it is shown: a password field left behind, even
+//! hidden, makes password managers offer logins for the app's other fields.
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
@@ -33,19 +35,27 @@ mod imp {
     use super::{Mode, Sent, State};
     use eframe::wasm_bindgen::{closure::Closure, JsCast};
     use std::cell::RefCell;
-    use web_sys::{HtmlButtonElement, HtmlElement, HtmlInputElement, SubmitEvent};
+    use web_sys::{Document, HtmlButtonElement, HtmlElement, HtmlInputElement, SubmitEvent};
 
     thread_local! {
         static SENT: RefCell<Option<Sent>> = const { RefCell::new(None) };
+        /// Kept here because the form is not always in the page.
+        static FORM: Option<HtmlElement> = document()
+            .and_then(|d| d.get_element_by_id("login-form"))
+            .and_then(|e| e.dyn_into().ok());
     }
 
+    fn document() -> Option<Document> {
+        web_sys::window()?.document()
+    }
+
+    fn form() -> Option<HtmlElement> {
+        FORM.with(Clone::clone)
+    }
+
+    /// Something inside the form.
     fn find<T: JsCast>(selector: &str) -> Option<T> {
-        web_sys::window()?
-            .document()?
-            .query_selector(selector)
-            .ok()??
-            .dyn_into()
-            .ok()
+        form()?.query_selector(selector).ok()??.dyn_into().ok()
     }
 
     fn input(name: &str) -> Option<HtmlInputElement> {
@@ -53,7 +63,7 @@ mod imp {
     }
 
     pub fn install(ctx: &egui::Context) {
-        let Some(form) = find::<HtmlElement>("#login-form") else {
+        let Some(form) = form() else {
             return;
         };
         let ctx = ctx.clone();
@@ -89,7 +99,7 @@ mod imp {
     }
 
     pub fn show(state: State) {
-        let Some(form) = find::<HtmlElement>("#login-form") else {
+        let Some(form) = form() else {
             return;
         };
         let (mode, button, first) = match state.mode {
@@ -98,6 +108,11 @@ mod imp {
             Mode::Forgot => ("forgot", "Send link", "username"),
             Mode::Reset => ("reset", "Save password", "password"),
         };
+        if !form.is_connected() {
+            if let Some(body) = document().and_then(|d| d.body()) {
+                body.append_child(&form).ok();
+            }
+        }
         let changed = form.hidden() || form.get_attribute("data-mode").as_deref() != Some(mode);
         form.set_attribute("data-mode", mode).ok();
         form.set_hidden(false);
@@ -145,14 +160,15 @@ mod imp {
     }
 
     pub fn hide() {
-        let Some(form) = find::<HtmlElement>("#login-form") else {
+        let Some(form) = form() else {
             return;
         };
-        if !form.hidden() {
+        if form.is_connected() {
             form.set_hidden(true);
             if let Some(i) = input("password") {
                 i.set_value("");
             }
+            form.remove();
         }
     }
 
