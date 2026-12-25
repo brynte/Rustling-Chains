@@ -56,6 +56,8 @@ pub struct App {
     invited: bool,
     route: Route,
     page: Option<Page>,
+    /// The pages of a tournament are shown as other participants see them.
+    plain: bool,
     toasts: Toasts,
     background: Background,
     /// None while nobody is logged in.
@@ -83,6 +85,7 @@ impl App {
             invited: false,
             route: Route::parse(&current_hash()),
             page: None,
+            plain: false,
             toasts: Toasts::default(),
             background: Background::default(),
             inbox: None,
@@ -268,7 +271,7 @@ impl App {
                     if ui.button("Account").clicked() {
                         *go = Some(Route::Account);
                     }
-                    if me.admin && ui.button("Admin").clicked() {
+                    if me.admin && !self.plain && ui.button("Admin").clicked() {
                         *go = Some(Route::Admin);
                     }
                     let unread = self.inbox.as_ref().and_then(|i| i.ok()).map_or(0, |i| i.unread);
@@ -289,6 +292,23 @@ impl App {
     }
 }
 
+/// Says that this is another view than one's own. True when it is to end.
+fn plain_bar(ui: &mut egui::Ui) -> bool {
+    let frame = egui::Frame::new()
+        .fill(theme::INFO)
+        .inner_margin(egui::Margin::symmetric(14, 8));
+    egui::Panel::top("plain")
+        .frame(frame)
+        .show(ui, |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("You see this as a participant does.").color(egui::Color32::WHITE));
+                ui.button("Back to my view").clicked()
+            })
+            .inner
+        })
+        .inner
+}
+
 impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         // The address changed: a link, or the browser's back button.
@@ -296,6 +316,7 @@ impl eframe::App for App {
         if route != self.route {
             self.route = route;
             self.page = None;
+            self.plain &= route.in_tournament();
         }
         let Some(me) = self.logged_in(ui) else {
             self.inbox = None;
@@ -339,11 +360,16 @@ impl eframe::App for App {
             }
         }
         self.top_bar(ui, &me, &mut go);
+        if self.plain && plain_bar(ui) {
+            self.plain = false;
+            self.page = None;
+        }
         let strip = self.background.show(ui, &self.api);
         let mut cx = Cx {
             api: &self.api,
             me: me.id,
             user: &me,
+            plain: self.plain,
             ask: &mut ask,
             go: &mut go,
             toasts: &mut self.toasts,
@@ -414,6 +440,11 @@ impl eframe::App for App {
                 self.logout.start(self.api.post("/logout", None::<&()>));
             }
             Some(Ask::ReloadMe) => self.check_session(),
+            Some(Ask::ViewAsParticipant) => {
+                self.plain = true;
+                self.page = None;
+                ui.ctx().request_repaint();
+            }
             Some(Ask::ReloadInbox) => {
                 if let Some(inbox) = &mut self.inbox {
                     inbox.reload(self.api.get(INBOX));

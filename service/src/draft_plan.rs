@@ -1,5 +1,6 @@
 //! Drafts with a time to start at. The participants are told the time, and
-//! reminded an hour before. If the draft cannot start then, the owner is told why
+//! reminded an hour before. The draft starts by itself, or waits for the owner to
+//! start it, as the owner has chosen. If it cannot start by itself, the owner is told why
 //! and has to start it, or choose a new time.
 
 use crate::admin::{begin, commit, db_error};
@@ -9,7 +10,7 @@ use crate::notify::{tell, News};
 use crate::status::{full_name, members};
 use chrono::{DateTime, Duration, Utc};
 use chrono_tz::Europe::Stockholm;
-use entity::{fantasy_tournament, planned_draft, user};
+use entity::{fantasy_tournament, planned_draft};
 use log::error;
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use sea_orm::sea_query::{Expr, OnConflict};
@@ -25,12 +26,20 @@ const REMIND: i64 = 60;
 #[derive(Deserialize, JsonSchema)]
 pub struct NewPlan {
     starts_at: DateTime<Utc>,
+    /// Otherwise it waits for the owner
+    #[serde(default = "yes")]
+    automatic: bool,
     draft: StartDraft,
+}
+
+fn yes() -> bool {
+    true
 }
 
 #[derive(Serialize, JsonSchema)]
 pub struct Plan {
     starts_at: DateTime<Utc>,
+    automatic: bool,
     draft: StartDraft,
     problem: Option<String>,
 }
@@ -41,6 +50,8 @@ pub struct DraftSoon {
     /// Where the draft will be: a sub-tournament can be in its main tournament's
     tournament_id: i32,
     starts_at: DateTime<Utc>,
+    /// Otherwise it waits for the owner
+    automatic: bool,
 }
 
 fn read(row: &planned_draft::Model) -> Result<StartDraft> {
@@ -63,6 +74,7 @@ pub(crate) async fn show(db: &impl ConnectionTrait, id: i32) -> Result<Option<Pl
         .map(|row| {
             Ok(Plan {
                 starts_at: row.starts_at.with_timezone(&Utc),
+                automatic: row.automatic,
                 draft: read(&row)?,
                 problem: row.problem,
             })
@@ -79,6 +91,7 @@ pub(crate) async fn coming(
     let usable = |row: planned_draft::Model| {
         row.problem.is_none().then(|| DraftSoon {
             tournament_id: row.fantasy_tournament_id,
+            automatic: row.automatic,
             starts_at: row.starts_at.with_timezone(&Utc),
         })
     };
@@ -100,6 +113,17 @@ fn when(at: DateTime<Utc>) -> String {
         .to_string()
 }
 
+fn starts(at: DateTime<Utc>, automatic: bool) -> String {
+    if automatic {
+        format!("It starts on {}", when(at))
+    } else {
+        format!(
+            "It is planned for {}. The owner of the tournament starts it",
+            when(at)
+        )
+    }
+}
+
 async fn tell_all(
     db: &impl ConnectionTrait,
     id: i32,
@@ -119,7 +143,11 @@ async fn tell_all(
 }
 
 pub async fn save(db: &DatabaseConnection, id: i32, new: NewPlan) -> Result<()> {
-    let NewPlan { starts_at, draft } = new;
+    let NewPlan {
+        starts_at,
+        automatic,
+        draft,
+    } = new;
     let now = Utc::now();
     if starts_at <= now {
         return Err(GenericError::BadRequest("That time has already passed"));
@@ -142,6 +170,8 @@ pub async fn save(db: &DatabaseConnection, id: i32, new: NewPlan) -> Result<()> 
         settings: Set(settings),
         reminded: Set(starts_at - now <= Duration::minutes(2 * REMIND)),
         problem: Set(None),
+        automatic: Set(automatic),
+        owner_told: Set(false),
     })
     .on_conflict(
         OnConflict::column(planned_draft::Column::FantasyTournamentId)
@@ -150,6 +180,8 @@ pub async fn save(db: &DatabaseConnection, id: i32, new: NewPlan) -> Result<()> 
                 planned_draft::Column::Settings,
                 planned_draft::Column::Reminded,
                 planned_draft::Column::Problem,
+                planned_draft::Column::Automatic,
+                planned_draft::Column::OwnerTold,
             ])
             .to_owned(),
     )
@@ -171,9 +203,9 @@ pub async fn save(db: &DatabaseConnection, id: i32, new: NewPlan) -> Result<()> 
             format!("draft:plan:{id}:{}", now.timestamp_millis()),
             format!("The draft in {name} {what}"),
             format!(
-                "It starts on {}. Until then, make a list of the players you want: the first one who is free \
+                "{}. Until then, make a list of the players you want: the first one who is free \
                  is picked if you run out of time.",
-                when(starts_at)
+                starts(starts_at, automatic)
             ),
         )
         .await?;
@@ -213,11 +245,20 @@ pub(crate) async fn forget(db: &impl ConnectionTrait, id: i32) -> Result<()> {
     Ok(())
 }
 
+/// The owner does not wait for the time, or the draft waits for the owner.
+pub async fn start_now(db: &DatabaseConnection, id: i32) -> Result<()> {
+    let plan = find(db, id)
+        .await?
+        .ok_or(GenericError::Conflict("No draft is planned"))?;
+    draft::start_planned(db, id, read(&plan)?).await
+}
+
 /// Starts those that are due, and reminds of those that soon are.
 pub(crate) async fn look(db: &DatabaseConnection) -> Result<()> {
     let now = Utc::now();
     let near = planned_draft::Entity::find()
         .filter(planned_draft::Column::Problem.is_null())
+        .filter(planned_draft::Column::OwnerTold.eq(false))
         .filter(planned_draft::Column::StartsAt.lte((now + Duration::minutes(REMIND)).fixed_offset()))
         .all(db)
         .await
@@ -225,7 +266,11 @@ pub(crate) async fn look(db: &DatabaseConnection) -> Result<()> {
     for plan in near {
         let id = plan.fantasy_tournament_id;
         let done = if plan.starts_at.with_timezone(&Utc) <= now {
-            start(db, &plan).await
+            if plan.automatic {
+                start(db, &plan).await
+            } else {
+                tell_owner_it_is_time(db, &plan).await
+            }
         } else if plan.reminded {
             Ok(())
         } else {
@@ -255,19 +300,38 @@ async fn start(db: &DatabaseConnection, plan: &planned_draft::Model) -> Result<(
         .exec(&txn)
         .await
         .map_err(db_error)?;
-    let t = draft::tournament(&txn, id).await?;
-    let owner = user::Entity::find_by_id(t.owner)
-        .one(&txn)
+    let name = full_name(&txn, &draft::tournament(&txn, id).await?).await?;
+    let news = News {
+        key: format!("draft:problem:{id}:{}", plan.starts_at.timestamp()),
+        title: format!("The draft in {name} could not start"),
+        body: format!("{problem}. Start it when that is solved, or choose a new time."),
+    };
+    tell_owner(&txn, id, news).await?;
+    commit(txn).await
+}
+
+async fn tell_owner(db: &impl ConnectionTrait, id: i32, news: News) -> Result<()> {
+    let owner = draft::tournament(db, id).await?.owner;
+    tell(db, owner, id, news, draft::wants_mail(db, owner).await?).await
+}
+
+async fn tell_owner_it_is_time(db: &DatabaseConnection, plan: &planned_draft::Model) -> Result<()> {
+    let id = plan.fantasy_tournament_id;
+    let txn = begin(db).await?;
+    let name = full_name(&txn, &draft::tournament(&txn, id).await?).await?;
+    let news = News {
+        key: format!("draft:time:{id}:{}", plan.starts_at.timestamp()),
+        title: format!("It is time for the draft in {name}"),
+        body: "The participants are waiting for you to start it.".into(),
+    };
+    tell_owner(&txn, id, news).await?;
+    planned_draft::Entity::update_many()
+        .col_expr(planned_draft::Column::OwnerTold, Expr::value(true))
+        .filter(planned_draft::Column::FantasyTournamentId.eq(id))
+        .filter(planned_draft::Column::StartsAt.eq(plan.starts_at))
+        .exec(&txn)
         .await
         .map_err(db_error)?;
-    if let Some(owner) = owner {
-        let news = News {
-            key: format!("draft:problem:{id}:{}", plan.starts_at.timestamp()),
-            title: format!("The draft in {} could not start", full_name(&txn, &t).await?),
-            body: format!("{problem}. Start it when that is solved, or choose a new time."),
-        };
-        tell(&txn, owner.id, id, news, owner.email_draft).await?;
-    }
     commit(txn).await
 }
 
@@ -280,7 +344,7 @@ async fn remind(db: &DatabaseConnection, plan: &planned_draft::Model) -> Result<
         id,
         format!("draft:soon:{id}:{}", plan.starts_at.timestamp()),
         format!("The draft in {name} starts soon"),
-        format!("It starts on {}.", when(plan.starts_at.with_timezone(&Utc))),
+        format!("{}.", starts(plan.starts_at.with_timezone(&Utc), plan.automatic)),
     )
     .await?;
     planned_draft::Entity::update_many()

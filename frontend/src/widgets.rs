@@ -13,6 +13,8 @@ pub enum Ask {
     ReloadMe,
     /// Notifications have been read.
     ReloadInbox,
+    /// Shows the tournament as other participants see it.
+    ViewAsParticipant,
 }
 
 /// What a page needs from the app while it is drawn.
@@ -21,11 +23,25 @@ pub struct Cx<'a> {
     /// The id of the logged in user.
     pub me: i32,
     pub user: &'a Me,
+    /// An owner or admin is looking at the pages as other participants see them.
+    pub plain: bool,
     /// Something the page asks of the app.
     pub ask: &'a mut Option<Ask>,
     pub go: &'a mut Option<Route>,
     pub toasts: &'a mut Toasts,
     pub background: &'a mut Background,
+}
+
+impl Cx<'_> {
+    /// Whether to show what only the owner of a tournament can do.
+    pub fn owns(&self, owner_id: i32) -> bool {
+        !self.plain && owner_id == self.me
+    }
+
+    /// Whether to show what the owner and admins can do.
+    pub fn controls(&self, owner_id: i32) -> bool {
+        self.owns(owner_id) || (!self.plain && self.user.admin)
+    }
 }
 
 /// Short messages at the bottom that go away by themselves.

@@ -83,6 +83,14 @@ impl Route {
         }
     }
 
+    /// Whether the page belongs to a tournament, as its participants see it.
+    pub fn in_tournament(self) -> bool {
+        matches!(
+            self,
+            Self::Tournament(_) | Self::Points(_) | Self::Draft(_) | Self::Picks { .. } | Self::Scores { .. }
+        )
+    }
+
     /// The page the back arrow leads to.
     pub fn parent(self) -> Option<Self> {
         match self {

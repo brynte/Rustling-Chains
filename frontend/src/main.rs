@@ -9,6 +9,7 @@ mod admin_tournament;
 mod api;
 mod app;
 mod background;
+mod calendar;
 mod create_dialog;
 mod draft_page;
 mod draft_plan;

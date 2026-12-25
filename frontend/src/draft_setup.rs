@@ -73,7 +73,8 @@ impl Setup {
         added
     }
 
-    /// Returns what to send when the draft is to start, and the time unless it is now.
+    /// Returns what to send when the draft is to start, and unless it is now, the time
+    /// and whether it starts by itself then.
     #[allow(clippy::too_many_arguments)]
     pub fn show(
         &mut self,
@@ -84,14 +85,14 @@ impl Setup {
         participants: &[Participant],
         pool: Option<&[PoolPlayer]>,
         busy: bool,
-    ) -> Option<(StartDraft, Option<DateTime<Utc>>)> {
+    ) -> Option<(StartDraft, Option<(DateTime<Utc>, bool)>)> {
         let plan = page.planned.as_ref();
         if self.planned != plan.map(|p| p.starts_at) {
             self.planned = plan.map(|p| p.starts_at);
             if let Some(p) = plan {
                 self.settings = p.draft.settings.clone();
                 self.remove_picks = p.draft.remove_picks;
-                self.start = StartTime::at(p.starts_at);
+                self.start = StartTime::at(p.starts_at, p.automatic);
             }
         }
         let s = &mut self.settings;
@@ -340,7 +341,11 @@ impl Setup {
         if busy {
             ui.spinner();
         }
-        let at = self.start.get().filter(|_| later);
+        let at = self
+            .start
+            .get()
+            .filter(|_| later)
+            .map(|t| (t, self.start.automatic));
         start.clicked().then(|| {
             let draft = StartDraft {
                 settings: self.settings.clone(),

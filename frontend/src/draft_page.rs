@@ -51,6 +51,8 @@ pub struct DraftPage {
     arrived: f64,
     /// Picking, bidding and controlling.
     submit: Submit,
+    /// A plan is being saved.
+    planning: bool,
     /// The user's own list, which is saved as it changes.
     wishes: Vec<i32>,
     save_wishes: Submit,
@@ -84,6 +86,7 @@ impl DraftPage {
             asked: 0.0,
             arrived: 0.0,
             submit: Submit::default(),
+            planning: false,
             wishes: Vec::new(),
             save_wishes: Submit::default(),
             wishes_changed: false,
@@ -127,6 +130,9 @@ impl DraftPage {
             }
         }
         if self.submit.poll(cx.api) {
+            if self.planning {
+                cx.toasts.add(ui.ctx(), "The time and settings are saved");
+            }
             self.confirm = None;
             self.again = false;
             self.reload(cx.api, now);
@@ -147,7 +153,7 @@ impl DraftPage {
                 widgets::muted(ui, &t.name);
             }
         });
-        let control = cx.user.admin || self.tournament.ok().is_some_and(|t| t.owner_id == cx.me);
+        let control = self.tournament.ok().is_some_and(|t| cx.controls(t.owner_id));
         let running = match self.page.get() {
             None => {
                 ui.spinner();
@@ -190,12 +196,19 @@ impl DraftPage {
 
     /// When it starts by itself, or why it did not.
     fn planned(&mut self, ui: &mut Ui, cx: &mut Cx, plan: &PlannedDraft, control: bool) {
-        let mut off = false;
+        let (mut start, mut off) = (false, false);
         let ready = !self.submit.busy();
         match &plan.problem {
             None => {
-                off = draft_plan::panel(ui, "The draft starts in", plan.starts_at, |ui| {
-                    control && ui.add_enabled(ready, egui::Button::new("Call it off")).clicked()
+                (start, off) = draft_plan::panel(ui, "", plan.starts_at, plan.automatic, |ui| {
+                    if !control {
+                        return (false, false);
+                    }
+                    ui.horizontal(|ui| {
+                        let mut button = |text| ui.add_enabled(ready, egui::Button::new(text)).clicked();
+                        (button("Start now"), button("Call it off"))
+                    })
+                    .inner
                 });
             }
             Some(problem) if control => {
@@ -206,7 +219,12 @@ impl DraftPage {
             }
             Some(_) => {}
         }
-        if off {
+        if start {
+            self.planning = false;
+            self.submit
+                .start(cx.api.post(&self.path("/plan/start"), None::<&()>));
+        } else if off {
+            self.planning = false;
             self.submit.start(cx.api.delete(&self.path("/plan")));
         }
         ui.add_space(6.0);
@@ -240,9 +258,10 @@ impl DraftPage {
             widgets::error(ui, e);
         }
         if let Some((draft, at)) = start {
+            self.planning = at.is_some();
             self.submit.start(match at {
-                Some(at) => {
-                    let body = json!({"starts_at": at, "draft": draft});
+                Some((at, automatic)) => {
+                    let body = json!({"starts_at": at, "automatic": automatic, "draft": draft});
                     cx.api.post(&self.path("/plan"), Some(&body))
                 }
                 None => cx.api.post(&self.path("/start"), Some(&draft)),

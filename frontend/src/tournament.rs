@@ -11,7 +11,7 @@ use crate::settings_dialog::{self, SettingsDialog};
 use crate::status;
 use crate::theme;
 use crate::types::{is_placeholder, Competition, Participant, Parts, Tournament, TournamentStatus};
-use crate::widgets::{self, Cx};
+use crate::widgets::{self, Ask, Cx};
 use egui::{RichText, Ui};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -97,7 +97,7 @@ impl TournamentPage {
         self.participants.poll(cx.api);
         self.parts.poll(cx.api);
 
-        let owner = self.tournament.ok().is_some_and(|t| t.owner_id == cx.me);
+        let owner = self.tournament.ok().is_some_and(|t| cx.owns(t.owner_id));
         let sub = self.tournament.ok().is_some_and(|t| t.parent_id.is_some());
         if let Some(parts) = self.parts.ok().filter(|p| !p.subs.is_empty()) {
             ui.horizontal_wrapped(|ui| {
@@ -143,6 +143,11 @@ impl TournamentPage {
             }
             if owner && sub && ui.button("Remove").clicked() {
                 self.remove = Some(Submit::default());
+            }
+            if self.tournament.ok().is_some_and(|t| cx.controls(t.owner_id))
+                && ui.link("View as participant").clicked()
+            {
+                *cx.ask = Some(Ask::ViewAsParticipant);
             }
         });
         if let Some(status) = self.status.ok().filter(|s| s.member) {
@@ -197,7 +202,7 @@ impl TournamentPage {
 
     fn section(&mut self, ui: &mut Ui, cx: &mut Cx, tab: Tab) {
         let id = self.id;
-        let owner = self.tournament.ok().is_some_and(|t| t.owner_id == cx.me);
+        let owner = self.tournament.ok().is_some_and(|t| cx.owns(t.owner_id));
         // A placeholder that the owner has clicked.
         let mut connect = None;
         match tab {

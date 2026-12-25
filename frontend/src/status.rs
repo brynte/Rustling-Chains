@@ -230,8 +230,7 @@ pub fn draft(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) -> Opti
     let place = name.map_or(String::new(), |n| format!(" · {n}"));
     let Some(draft) = &status.draft else {
         let soon = status.draft_soon.as_ref()?;
-        let title = format!("The draft starts in{place}");
-        let open = draft_plan::panel(ui, &title, soon.starts_at, |ui| {
+        let open = draft_plan::panel(ui, &place, soon.starts_at, soon.automatic, |ui| {
             ui.button("Open the draft").clicked()
         });
         return open.then_some(soon.tournament_id);

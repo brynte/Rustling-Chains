@@ -13,6 +13,10 @@ pub struct Model {
     /// Why it could not start. It is not tried again
     #[sea_orm(column_type = "Text", nullable)]
     pub problem: Option<String>,
+    /// Otherwise it waits for the owner
+    pub automatic: bool,
+    /// That it is time, when it waits
+    pub owner_told: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

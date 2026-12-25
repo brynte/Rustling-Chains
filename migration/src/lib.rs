@@ -24,6 +24,7 @@ mod m20261225_270000_invite_links;
 mod m20261225_280000_shared_slots;
 mod m20261225_290000_competition_lists;
 mod m20261225_300000_planned_drafts;
+mod m20261225_310000_draft_start_by_owner;
 mod macros;
 
 pub struct Migrator;
@@ -56,6 +57,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_280000_shared_slots::Migration),
             Box::new(m20261225_290000_competition_lists::Migration),
             Box::new(m20261225_300000_planned_drafts::Migration),
+            Box::new(m20261225_310000_draft_start_by_owner::Migration),
         ]
     }
 }

@@ -37,7 +37,7 @@ impl PointsPage {
             cx.toasts.add(ui.ctx(), "Points saved");
             self.saved.reload(cx.api.get(&path(self.id)));
         }
-        let editable = cx.user.admin || self.tournament.ok().is_some_and(|t| t.owner_id == cx.me);
+        let editable = self.tournament.ok().is_some_and(|t| cx.controls(t.owner_id));
         widgets::loaded(ui, &self.tournament, |ui, t| {
             ui.heading(format!("Points in {}", t.name));
         });

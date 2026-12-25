@@ -130,6 +130,7 @@ pub fn routes() -> Vec<Route> {
         get_roster,
         plan_draft,
         remove_draft_plan,
+        start_planned_draft,
         competition_lists,
         create_competition_list,
         rename_competition_list,

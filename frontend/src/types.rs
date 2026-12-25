@@ -550,6 +550,8 @@ pub struct StartDraft {
 #[derive(Clone, Debug, Deserialize)]
 pub struct PlannedDraft {
     pub starts_at: DateTime<Utc>,
+    /// Otherwise it waits for the owner.
+    pub automatic: bool,
     pub draft: StartDraft,
     /// Why it did not start.
     pub problem: Option<String>,
@@ -709,6 +711,8 @@ pub struct DraftSoon {
     /// The main tournament, when its draft fills the roster of this one too.
     pub tournament_id: i32,
     pub starts_at: DateTime<Utc>,
+    /// Otherwise it waits for the owner.
+    pub automatic: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]

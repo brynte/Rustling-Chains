@@ -65,6 +65,15 @@ pub(crate) async fn plan_draft(auth: TournamentAuthentication, db: &Db, id: i32,
     Ok("Planned")
 }
 
+/// With the settings of the plan, whatever the time is
+#[openapi(tag = "Draft")]
+#[post("/fantasy-tournament/<id>/draft/plan/start")]
+pub(crate) async fn start_planned_draft(auth: TournamentAuthentication, db: &Db, id: i32) -> Done {
+    auth.assure_ownership()?;
+    draft_plan::start_now(db, id).await?;
+    Ok("Started")
+}
+
 #[openapi(tag = "Draft")]
 #[delete("/fantasy-tournament/<id>/draft/plan")]
 pub(crate) async fn remove_draft_plan(auth: TournamentAuthentication, db: &Db, id: i32) -> Done {
