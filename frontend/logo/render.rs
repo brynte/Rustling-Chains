@@ -172,7 +172,8 @@ fn ring(out: &mut Vec<Wire>, radius: f32, y: f32, r: f32, kind: Kind) {
 }
 fn at(radius: f32, y: f32, angle: f32) -> V { V(radius * angle.sin(), y, radius * angle.cos()) }
 
-/// The disc, on its way in among the chains.
+/// The disc, on its way in among the chains: a Kastaplast Reko, 21.2 cm
+/// across and 1.8 high, in the green of a first run and without a stamp.
 struct Disc { middle: V, up: V, way: V, r: f32 }
 impl Disc {
     fn new(small: bool) -> Disc {
@@ -188,8 +189,10 @@ impl Disc {
         let q = p - self.middle;
         let h = q.dot(self.up);
         let out = (q - self.up * h).len();
-        let (a, b) = (out - (self.r - 0.2), h.abs() - 0.04);
-        (a.max(b).min(0.0) + (a.max(0.0).powi(2) + b.max(0.0).powi(2)).sqrt() - 0.2, out)
+        // Slightly domed on top
+        let dome = 0.06 * (1.0 - (out / self.r).powi(2)).max(0.0);
+        let (a, b) = (out - (self.r - 0.14), (h - dome * 0.5).abs() - 0.01 - dome * 0.5);
+        (a.max(b).min(0.0) + (a.max(0.0).powi(2) + b.max(0.0).powi(2)).sqrt() - 0.14, out)
     }
     fn hit(&self, o: V, d: V) -> Option<(f32, V, f32)> {
         let to = self.middle - o;
@@ -329,7 +332,8 @@ fn basket(small: bool, disc: &Disc) -> Vec<Wire> {
 const GROUND: V = V(27.0, 46.0, 38.0);
 /// In light and in shade.
 const STEEL: [V; 2] = [V(240.0, 229.0, 204.0), V(168.0, 170.0, 152.0)];
-const DISC: [V; 2] = [V(120.0, 190.0, 196.0), V(62.0, 126.0, 138.0)];
+/// The top, the rim, the side in shade, and the shine of the plastic.
+const DISC: [V; 4] = [V(126.0, 217.0, 194.0), V(101.0, 197.0, 175.0), V(54.0, 134.0, 122.0), V(205.0, 245.0, 230.0)];
 const STEEL_BEHIND: V = V(104.0, 121.0, 109.0);
 /// From fresh to old rust: ochre, orange, red and brown.
 const RUST: [[V; 2]; 4] = [
@@ -366,8 +370,12 @@ fn ink(scene: &Scene, disc: &Disc, eye: V, d: V, small: bool) -> V {
             let from = out / disc.r;
             if -d.dot(n) < 0.16 { return GROUND; }
             let shadow = scene.hit(eye + d * t + n * 0.03, light).is_some_and(|h| h.0 < 2.0);
-            let groove = !small && from > 0.74 && from < 0.775;
-            return DISC[if shadow || groove || n.dot(disc.up) < 0.5 { 1 } else { 0 }];
+            let step = if shadow || n.dot(disc.up) < 0.45 { 2 } else { usize::from(from > 0.90) };
+            // A crescent of light, on the side towards it
+            let q = (eye + d * t - disc.middle).unit();
+            let bright = 0.028 * smooth(0.45, 0.9, q.dot(V(-0.75, 0.35, -0.55).unit()));
+            if step < 2 && (from - 0.84).abs() < bright { return DISC[3]; }
+            return DISC[step];
         }
     }
     let Some((t, y, w)) = hit else { return GROUND };
