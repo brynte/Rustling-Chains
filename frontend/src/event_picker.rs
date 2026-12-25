@@ -1,0 +1,533 @@
+//! Choosing a competition: its tier, then one of PDGA's upcoming events, or a
+//! placeholder for one that is not there yet.
+
+use crate::api::{Api, Load};
+use crate::types::{Calendar, Level, UpcomingEvent};
+use crate::widgets;
+use chrono::NaiveDate;
+use egui::Ui;
+use serde_json::{json, Value};
+use std::collections::BTreeMap;
+
+const LIST: &str = "/upcoming-events";
+
+/// Countries as PDGA spells them. A country missing here can still be chosen
+/// by itself.
+const GROUPS: [(&str, &[&str]); 7] = [
+    (
+        "Nordic countries",
+        &[
+            "Aland Islands",
+            "Denmark",
+            "Finland",
+            "Iceland",
+            "Norway",
+            "Sweden",
+        ],
+    ),
+    (
+        "Europe",
+        &[
+            "Aland Islands",
+            "Austria",
+            "Belgium",
+            "Bulgaria",
+            "Croatia",
+            "Czech Republic",
+            "Denmark",
+            "Estonia",
+            "Finland",
+            "France",
+            "Germany",
+            "Greece",
+            "Hungary",
+            "Iceland",
+            "Ireland",
+            "Italy",
+            "Latvia",
+            "Lithuania",
+            "Luxembourg",
+            "Montenegro",
+            "Netherlands",
+            "Norway",
+            "Poland",
+            "Portugal",
+            "Romania",
+            "Russia",
+            "Serbia",
+            "Slovakia",
+            "Slovenia",
+            "Spain",
+            "Sweden",
+            "Switzerland",
+            "Ukraine",
+            "United Kingdom",
+        ],
+    ),
+    (
+        "North America",
+        &[
+            "Bahamas",
+            "Belize",
+            "Canada",
+            "Costa Rica",
+            "Dominican Republic",
+            "Guatemala",
+            "Mexico",
+            "Nicaragua",
+            "Panama",
+            "Puerto Rico",
+            "United States",
+        ],
+    ),
+    (
+        "South America",
+        &[
+            "Argentina",
+            "Brazil",
+            "Colombia",
+            "Paraguay",
+            "Uruguay",
+            "Venezuela",
+        ],
+    ),
+    (
+        "Asia",
+        &[
+            "Armenia",
+            "Cambodia",
+            "China",
+            "Chinese Taipei",
+            "India",
+            "Israel",
+            "Japan",
+            "Malaysia",
+            "Mongolia",
+            "Philippines",
+            "Singapore",
+            "South Korea",
+            "Thailand",
+            "Vietnam",
+        ],
+    ),
+    (
+        "Africa",
+        &[
+            "Egypt",
+            "Ethiopia",
+            "Ghana",
+            "Kenya",
+            "Mauritius",
+            "Rwanda",
+            "South Africa",
+            "Tanzania",
+            "Uganda",
+            "Zambia",
+        ],
+    ),
+    ("Oceania", &["Australia", "New Zealand"]),
+];
+
+#[derive(Clone, Debug, Default, PartialEq)]
+enum Area {
+    #[default]
+    Anywhere,
+    /// An index in GROUPS.
+    Group(usize),
+    Country(String),
+}
+
+impl Area {
+    fn label(&self) -> &str {
+        match self {
+            Self::Anywhere => "Anywhere",
+            Self::Group(i) => GROUPS[*i].0,
+            Self::Country(c) => c,
+        }
+    }
+
+    fn has(&self, country: &str) -> bool {
+        match self {
+            Self::Anywhere => true,
+            Self::Group(i) => GROUPS[*i].1.contains(&country),
+            Self::Country(c) => c == country,
+        }
+    }
+}
+
+/// How the competition is given.
+#[derive(Default)]
+enum Source {
+    #[default]
+    List,
+    /// The number of a PDGA event, typed in.
+    Number(String),
+    /// Not in PDGA's calendar yet.
+    Placeholder { name: String, date: String },
+}
+
+/// The placeholder that the choice will replace.
+struct Connect {
+    id: i32,
+    about: String,
+}
+
+#[derive(Default)]
+pub struct EventPicker {
+    connect: Option<Connect>,
+    level: Option<Level>,
+    area: Area,
+    /// A state or province in the chosen country.
+    region: Option<String>,
+    event: Option<u32>,
+    source: Source,
+    calendar: Option<Load<Calendar>>,
+    fetched: f64,
+}
+
+impl EventPicker {
+    /// Finds the real competition for a placeholder.
+    pub fn connect(id: i32, name: &str, level: Level, start: NaiveDate) -> Self {
+        Self {
+            connect: Some(Connect {
+                id,
+                about: format!("{name} · {start}"),
+            }),
+            level: Some(level),
+            ..Default::default()
+        }
+    }
+
+    pub fn title(&self) -> &'static str {
+        match self.connect {
+            Some(_) => "Connect placeholder",
+            None => "Add competition",
+        }
+    }
+
+    pub fn button(&self) -> &'static str {
+        match (&self.connect, &self.source) {
+            (Some(_), _) => "Connect",
+            (None, Source::Placeholder { .. }) => "Add placeholder",
+            _ => "Add",
+        }
+    }
+
+    /// The placeholder being connected, if that is what this is for.
+    pub fn placeholder(&self) -> Option<i32> {
+        self.connect.as_ref().map(|c| c.id)
+    }
+
+    /// Fetches the list, and again now and then while the server is filling it.
+    pub fn poll(&mut self, ctx: &egui::Context, api: &Api) {
+        let now = ctx.input(|i| i.time);
+        let Some(load) = &mut self.calendar else {
+            self.calendar = Some(Load::new(api.get(LIST)));
+            self.fetched = now;
+            return;
+        };
+        load.poll(api);
+        if load.ok().is_some_and(|c| c.fetching) {
+            if now - self.fetched > 5.0 {
+                load.reload(api.get(LIST));
+                self.fetched = now;
+            }
+            ctx.request_repaint_after(std::time::Duration::from_secs(1));
+        }
+    }
+
+    /// The path and body of the request, or None while something is missing.
+    pub fn request(&self, tournament: i32) -> Option<(String, Value)> {
+        let base = format!("/fantasy-tournament/{tournament}");
+        let level = self.level?;
+        let competition_id: u32 = match &self.source {
+            Source::Placeholder { name, date } => {
+                let name = name.trim();
+                let start_date: NaiveDate = date.trim().parse().ok()?;
+                return (!name.is_empty()).then(|| {
+                    (
+                        format!("{base}/placeholder"),
+                        json!({"name": name, "level": level, "start_date": start_date}),
+                    )
+                });
+            }
+            Source::Number(number) => number.trim().parse().ok()?,
+            Source::List => self.event?,
+        };
+        let path = match &self.connect {
+            Some(c) => format!("{base}/placeholder/{}/connect", c.id),
+            None => format!("{base}/competition/add"),
+        };
+        Some((path, json!({"competition_id": competition_id, "level": level})))
+    }
+
+    /// `added` are the competitions that the tournament already has.
+    pub fn show(&mut self, ui: &mut Ui, added: &[i32]) {
+        if let Some(c) = &self.connect {
+            ui.label(&c.about);
+            widgets::muted(ui, "Choose the PDGA event that takes its place.");
+        }
+        ui.label("Tier");
+        let before = self.level;
+        ui.horizontal_wrapped(|ui| {
+            for l in Level::ALL {
+                ui.selectable_value(&mut self.level, Some(l), l.label());
+            }
+        });
+        if self.level != before {
+            self.event = None;
+            self.region = None;
+        }
+        let Some(level) = self.level else {
+            widgets::muted(ui, "Choose a tier to see its upcoming events.");
+            return;
+        };
+        match &mut self.source {
+            Source::List => {
+                if level == Level::Silver {
+                    widgets::muted(
+                        ui,
+                        "PDGA has no tier for Silver, so all A-tier events are listed.",
+                    );
+                }
+                if let Some(calendar) = &self.calendar {
+                    let (area, region, event) = (&mut self.area, &mut self.region, &mut self.event);
+                    widgets::loaded(ui, calendar, |ui, c| {
+                        list(ui, c, level, added, area, region, event);
+                    });
+                }
+            }
+            Source::Number(number) => {
+                ui.label("PDGA event number");
+                let field = ui.add(widgets::field(number).desired_width(f32::INFINITY));
+                if number.is_empty() && ui.memory(|m| m.focused().is_none()) {
+                    field.request_focus();
+                }
+                widgets::muted(
+                    ui,
+                    "The number last in the address of the event's page on pdga.com.",
+                );
+                if !number.trim().is_empty() && number.trim().parse::<u32>().is_err() {
+                    widgets::error(ui, "Only digits, please");
+                }
+            }
+            Source::Placeholder { name, date } => {
+                ui.label("Name");
+                ui.add(widgets::field(name).desired_width(f32::INFINITY));
+                ui.label("Starts (year-month-day)");
+                ui.add(
+                    widgets::field(date)
+                        .hint_text("e.g. 2027-06-25")
+                        .desired_width(f32::INFINITY),
+                );
+                if date.trim().len() >= 10 && date.trim().parse::<NaiveDate>().is_err() {
+                    widgets::error(ui, "Write the date like 2027-06-25");
+                }
+                widgets::muted(
+                    ui,
+                    "The date decides when the trading window opens. Connect the placeholder \
+                     to the PDGA event when there is one.",
+                );
+            }
+        }
+        ui.add_space(4.0);
+        if !matches!(self.source, Source::List) && ui.link("Choose from PDGA's list").clicked() {
+            self.source = Source::List;
+        }
+        if !matches!(self.source, Source::Number(_)) && ui.link("Enter a PDGA event number").clicked() {
+            self.source = Source::Number(String::new());
+        }
+        if self.connect.is_none()
+            && !matches!(self.source, Source::Placeholder { .. })
+            && ui.link("Not in PDGA yet? Add a placeholder").clicked()
+        {
+            self.source = Source::Placeholder {
+                name: String::new(),
+                date: String::new(),
+            };
+        }
+    }
+}
+
+fn list(
+    ui: &mut Ui,
+    calendar: &Calendar,
+    level: Level,
+    added: &[i32],
+    area: &mut Area,
+    region: &mut Option<String>,
+    event: &mut Option<u32>,
+) {
+    let events: Vec<&UpcomingEvent> = calendar
+        .events
+        .iter()
+        .filter(|e| e.level == level && !added.contains(&(e.id as i32)))
+        .collect();
+
+    ui.label("Area");
+    let before = area.clone();
+    dropdown(ui, "area", area.label().to_owned(), |ui| {
+        ui.selectable_value(area, Area::Anywhere, format!("Anywhere ({})", events.len()));
+        for (i, (name, _)) in GROUPS.iter().enumerate() {
+            let group = Area::Group(i);
+            let count = events.iter().filter(|e| group.has(&e.country)).count();
+            if count > 0 {
+                ui.selectable_value(area, group, format!("{name} ({count})"));
+            }
+        }
+        ui.separator();
+        for (country, count) in counted(events.iter().map(|e| e.country.as_str())) {
+            ui.selectable_value(
+                area,
+                Area::Country(country.to_owned()),
+                format!("{country} ({count})"),
+            );
+        }
+    });
+    if *area != before {
+        *region = None;
+    }
+    let events: Vec<_> = events.into_iter().filter(|e| area.has(&e.country)).collect();
+
+    if matches!(area, Area::Country(_)) {
+        let regions = counted(events.iter().filter_map(|e| e.region.as_deref()));
+        if regions.len() > 1 {
+            ui.label("State or province");
+            dropdown(
+                ui,
+                "region",
+                region.clone().unwrap_or_else(|| "All".to_owned()),
+                |ui| {
+                    ui.selectable_value(region, None, format!("All ({})", events.len()));
+                    for (name, count) in regions {
+                        ui.selectable_value(region, Some(name.to_owned()), format!("{name} ({count})"));
+                    }
+                },
+            );
+        }
+    }
+    let events: Vec<_> = events
+        .into_iter()
+        .filter(|e| region.is_none() || e.region == *region)
+        .collect();
+
+    // A choice that the filters have hidden must not be added by mistake.
+    if event.is_some_and(|id| events.iter().all(|e| e.id != id)) {
+        *event = None;
+    }
+    if calendar.fetching {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            widgets::muted(ui, "Still fetching events from PDGA…");
+        });
+    }
+    if calendar.failed && (calendar.fetching || calendar.events.is_empty()) {
+        widgets::error(ui, "PDGA does not answer. The server tries again soon.");
+    }
+    if events.is_empty() {
+        if !calendar.fetching {
+            widgets::muted(ui, "PDGA has no upcoming events here yet.");
+        }
+        return;
+    }
+    ui.label(format!("Competition ({} to choose from)", events.len()));
+    let chosen = events.iter().find(|e| Some(e.id) == *event);
+    dropdown(
+        ui,
+        "event",
+        chosen.map_or_else(|| "Choose a competition".to_owned(), |e| e.name.clone()),
+        |ui| {
+            for e in &events {
+                let text = format!("{}\n{} · {}", e.name, e.dates, e.place());
+                ui.selectable_value(event, Some(e.id), text);
+            }
+        },
+    );
+    if let Some(e) = chosen {
+        widgets::muted(ui, &format!("{} · {}", e.dates, e.place()));
+    }
+}
+
+/// How many there are of each, in alphabetical order.
+fn counted<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
+    let mut counts = BTreeMap::new();
+    for name in names {
+        *counts.entry(name).or_default() += 1;
+    }
+    counts
+}
+
+fn dropdown(ui: &mut Ui, id: &str, selected: String, items: impl FnOnce(&mut Ui)) {
+    egui::ComboBox::from_id_salt(id)
+        .width(ui.available_width() - 10.0)
+        .height(320.0)
+        .truncate()
+        .selected_text(selected)
+        .show_ui(ui, |ui| {
+            ui.style_mut().wrap_mode = Some(egui::TextWrapMode::Wrap);
+            items(ui);
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn areas() {
+        let nordic = Area::Group(0);
+        assert!(nordic.has("Sweden") && !nordic.has("Estonia"));
+        assert!(Area::Group(1).has("Estonia"));
+        assert!(Area::Anywhere.has("Atlantis"));
+        assert!(!Area::Country("Norway".into()).has("Sweden"));
+        // Everything Nordic is also European.
+        assert!(GROUPS[0].1.iter().all(|c| GROUPS[1].1.contains(c)));
+    }
+
+    #[test]
+    fn requests() {
+        let mut p = EventPicker {
+            event: Some(5),
+            ..Default::default()
+        };
+        assert!(p.request(1).is_none());
+        p.level = Some(Level::Major);
+        let (path, body) = p.request(1).unwrap();
+        assert_eq!(path, "/fantasy-tournament/1/competition/add");
+        assert_eq!(body, json!({"competition_id": 5, "level": "Major"}));
+        // A number being typed wins over an earlier choice.
+        p.source = Source::Number("7x".into());
+        assert!(p.request(1).is_none());
+        p.source = Source::Number(" 78 ".into());
+        assert_eq!(p.request(1).unwrap().1["competition_id"], 78);
+    }
+
+    #[test]
+    fn placeholders() {
+        let mut p = EventPicker {
+            level: Some(Level::Elite),
+            ..Default::default()
+        };
+        p.source = Source::Placeholder {
+            name: " Ale Open ".into(),
+            date: "2027-07".into(),
+        };
+        assert!(p.request(1).is_none());
+        p.source = Source::Placeholder {
+            name: " Ale Open ".into(),
+            date: "2027-07-02".into(),
+        };
+        let (path, body) = p.request(1).unwrap();
+        assert_eq!(path, "/fantasy-tournament/1/placeholder");
+        assert_eq!(
+            body,
+            json!({"name": "Ale Open", "level": "Elite", "start_date": "2027-07-02"})
+        );
+
+        let mut p = EventPicker::connect(-3, "Ale Open", Level::Elite, "2027-07-02".parse().unwrap());
+        p.event = Some(9);
+        let (path, body) = p.request(1).unwrap();
+        assert_eq!(path, "/fantasy-tournament/1/placeholder/-3/connect");
+        assert_eq!(body, json!({"competition_id": 9, "level": "Elite"}));
+    }
+}

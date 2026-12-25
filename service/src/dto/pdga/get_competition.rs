@@ -273,7 +273,7 @@ impl CompetitionInfo {
             .map_err(|e| {
                 error!("PDGA issue while converting to json: {:#?}", e);
                 GenericError::PdgaGaveUp(
-                    "Internal error while converting PDGA competition to internal format",
+                    "PDGA has no such event, or gave an answer that could not be read",
                 )
             })?;
         Ok(resp.data)

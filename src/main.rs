@@ -33,6 +33,9 @@ async fn main() -> Result<(), rocket::Error> {
         }
     });
 
+    // Upcoming events to choose from when adding a competition
+    tokio::spawn(service::calendar::keep_updated());
+
     // Start the background task to insert new players into the database
     tokio::spawn(async move {
         let db = api::get_db().await;
@@ -42,6 +45,8 @@ async fn main() -> Result<(), rocket::Error> {
                     entity::competition::Column::Status
                         .eq(entity::sea_orm_active_enums::CompetitionStatus::NotStarted),
                 )
+                // Not the placeholders
+                .filter(entity::competition::Column::Id.gt(0))
                 .all(&db)
                 .await
             {

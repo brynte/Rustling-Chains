@@ -1,9 +1,10 @@
 //! One tournament: the trading window, standings, competitions and trades.
 
 use crate::api::{segment, Load, Submit};
+use crate::event_picker::EventPicker;
 use crate::route::Route;
 use crate::theme;
-use crate::types::{AddCompetition, Competition, ExchangeWindow, Level, Participant, Tournament};
+use crate::types::{is_placeholder, Competition, ExchangeWindow, Participant, Tournament};
 use crate::widgets::{self, Cx};
 use egui::{Color32, RichText, Ui};
 
@@ -29,7 +30,7 @@ pub struct TournamentPage {
     window: Load<ExchangeWindow>,
     tab: Tab,
     invite: Option<(String, Submit)>,
-    add: Option<(String, Level, Submit)>,
+    add: Option<(EventPicker, Submit)>,
 }
 
 impl TournamentPage {
@@ -65,7 +66,7 @@ impl TournamentPage {
                     self.invite = Some(Default::default());
                 }
                 if ui.button("Add competition").clicked() {
-                    self.add = Some((String::new(), Level::Elite, Submit::default()));
+                    self.add = Some(Default::default());
                 }
             }
         });
@@ -98,8 +99,11 @@ impl TournamentPage {
         self.add_dialog(ui.ctx(), cx);
     }
 
-    fn section(&self, ui: &mut Ui, cx: &mut Cx, tab: Tab) {
+    fn section(&mut self, ui: &mut Ui, cx: &mut Cx, tab: Tab) {
         let id = self.id;
+        let owner = self.tournament.ok().is_some_and(|t| t.owner_id == cx.me);
+        // A placeholder that the owner has clicked.
+        let mut connect = None;
         match tab {
             Tab::Standings => widgets::loaded(ui, &self.participants, |ui, list| {
                 let mut list: Vec<_> = list.iter().collect();
@@ -130,8 +134,20 @@ impl TournamentPage {
                     widgets::muted(ui, "No competitions yet.");
                 }
                 for c in list {
-                    let under = format!("{} · {}", c.start_date, c.level.label());
-                    if widgets::row(ui, &c.name, &under, None).clicked() {
+                    let mut under = format!("{} · {}", c.start_date, c.level.label());
+                    let waiting = is_placeholder(c.competition_id);
+                    if waiting {
+                        under += " · Placeholder";
+                    }
+                    let clicked = widgets::row(ui, &c.name, &under, None).clicked();
+                    if clicked && waiting && owner {
+                        connect = Some(EventPicker::connect(
+                            c.competition_id,
+                            &c.name,
+                            c.level,
+                            c.start_date,
+                        ));
+                    } else if clicked {
                         *cx.go = Some(Route::Scores {
                             tournament: id,
                             competition: c.competition_id,
@@ -150,6 +166,9 @@ impl TournamentPage {
                     ui.add(egui::Label::new(RichText::new(trade).size(14.0)).wrap());
                 }
             }),
+        }
+        if let Some(picker) = connect {
+            self.add = Some((picker, Submit::default()));
         }
     }
 
@@ -189,11 +208,11 @@ impl TournamentPage {
     }
 
     fn add_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
-        let Some((number, level, submit)) = &mut self.add else {
+        let Some((picker, submit)) = &mut self.add else {
             return;
         };
         if submit.poll(cx.api) {
-            cx.toasts.add(ctx, "Competition added");
+            cx.toasts.add(ctx, "Saved");
             self.competitions.reload(
                 cx.api
                     .get(&format!("/fantasy-tournament/{}/competitions", self.id)),
@@ -202,45 +221,37 @@ impl TournamentPage {
             self.add = None;
             return;
         }
-        let parsed = number.trim().parse::<u32>().ok();
-        let ((send, cancel), close) = widgets::dialog(ctx, "Add competition", |ui| {
-            ui.label("PDGA event number");
-            let field = ui.add(
-                widgets::field(number)
-                    .hint_text("e.g. 78195")
-                    .desired_width(f32::INFINITY),
-            );
-            if number.is_empty() && ui.memory(|m| m.focused().is_none()) {
-                field.request_focus();
-            }
-            widgets::muted(
-                ui,
-                "The number last in the address of the event's page on pdga.com.",
-            );
-            ui.horizontal_wrapped(|ui| {
-                for l in Level::ALL {
-                    ui.selectable_value(level, l, l.label());
-                }
+        picker.poll(ctx, cx.api);
+        let added: Vec<i32> = self
+            .competitions
+            .ok()
+            .map_or(Vec::new(), |list| list.iter().map(|c| c.competition_id).collect());
+        let ((remove, (send, cancel)), close) = widgets::dialog(ctx, picker.title(), |ui| {
+            ui.add_enabled_ui(!submit.busy(), |ui| picker.show(ui, &added));
+            let remove = picker.placeholder().is_some_and(|_| {
+                ui.separator();
+                ui.add_enabled(!submit.busy(), egui::Button::new("Remove placeholder"))
+                    .clicked()
             });
-            if parsed.is_none() && !number.trim().is_empty() {
-                widgets::error(ui, "Only digits, please");
-            }
             if submit.busy() {
-                widgets::muted(ui, "Fetching from PDGA. This can take a while…");
+                widgets::muted(ui, "Working. PDGA can take a while to answer…");
             }
             if let Some(e) = &submit.error {
                 widgets::error(ui, e);
             }
-            widgets::dialog_buttons(ui, "Add", parsed.is_some(), submit.busy())
+            let ready = picker.request(self.id).is_some();
+            (
+                remove,
+                widgets::dialog_buttons(ui, picker.button(), ready, submit.busy()),
+            )
         });
-        if let (true, Some(competition_id)) = (send, parsed) {
-            submit.start(cx.api.post(
-                &format!("/fantasy-tournament/{}/competition/add", self.id),
-                Some(&AddCompetition {
-                    competition_id,
-                    level: *level,
-                }),
-            ));
+        if let (true, Some(id)) = (remove, picker.placeholder()) {
+            submit.start(
+                cx.api
+                    .delete(&format!("/fantasy-tournament/{}/placeholder/{id}", self.id)),
+            );
+        } else if let (true, Some((path, body))) = (send, picker.request(self.id)) {
+            submit.start(cx.api.post(&path, Some(&body)));
         } else if (cancel || close) && !submit.busy() {
             self.add = None;
         }

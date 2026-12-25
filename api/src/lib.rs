@@ -17,6 +17,7 @@ use account::*;
 use admin::*;
 use authenticate::*;
 use mutation::*;
+use placeholder::*;
 use query::*;
 use service::*;
 
@@ -24,6 +25,7 @@ pub mod account;
 pub mod admin;
 pub mod authenticate;
 pub mod mutation;
+pub mod placeholder;
 pub mod query;
 pub mod utils;
 
@@ -79,6 +81,10 @@ pub fn routes() -> Vec<Route> {
         get_divisions,
         add_competition,
         get_competitions,
+        add_placeholder,
+        connect_placeholder,
+        remove_placeholder,
+        get_upcoming_events,
         proxy_image,
         get_competition_scores,
         change_passsword,

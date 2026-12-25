@@ -496,6 +496,8 @@ pub async fn active_competitions(db: &impl ConnectionTrait) -> Result<Vec<Compet
                     .eq(CompetitionStatus::NotStarted)
                     .and(competition::Column::StartDate.lte(chrono::Utc::now().date_naive()))),
         )
+        // Not the placeholders
+        .filter(competition::Column::Id.gt(0))
         .all(db)
         .await
         .map_err(|_| GenericError::UnknownError("Unknown error while trying to find active competitions"))?;
@@ -608,6 +610,8 @@ pub async fn get_active_competitions(
 ) -> Result<Vec<competition::Model>, GenericError> {
     let competitions = Competition::find()
         .filter(competition::Column::Status.eq(CompetitionStatus::Running))
+        // Not the placeholders
+        .filter(competition::Column::Id.gt(0))
         .all(db)
         .await
         .expect("good query");

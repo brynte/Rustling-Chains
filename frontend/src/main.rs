@@ -8,6 +8,7 @@ mod admin_dialog;
 mod admin_tournament;
 mod api;
 mod app;
+mod event_picker;
 mod login_form;
 mod picks;
 mod route;

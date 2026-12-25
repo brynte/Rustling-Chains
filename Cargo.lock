@@ -4323,6 +4323,7 @@ dependencies = [
  "paste",
  "rand 0.8.5",
  "rayon",
+ "regex",
  "reqwest 0.12.4",
  "rocket",
  "rocket_okapi",

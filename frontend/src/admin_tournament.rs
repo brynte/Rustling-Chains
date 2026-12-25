@@ -3,9 +3,12 @@
 use crate::admin::{describe, OVERVIEW};
 use crate::admin_dialog::{Change, Dialog, Editor};
 use crate::api::Load;
+use crate::event_picker::EventPicker;
 use crate::route::Route;
 use crate::theme;
-use crate::types::{AdminTournament, Division, InvitationStatus, Level, Overview, TournamentDetails};
+use crate::types::{
+    is_placeholder, AdminTournament, Division, InvitationStatus, Overview, TournamentDetails,
+};
 use crate::widgets::{self, Cx};
 use egui::{RichText, Ui};
 
@@ -181,8 +184,8 @@ fn results(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetai
     if ui.button("Add competition").clicked() {
         editor.open(Dialog::AddCompetition {
             tournament: t.id,
-            number: String::new(),
-            level: Level::Elite,
+            added: t.competitions.clone(),
+            picker: Default::default(),
         });
     }
     let members: Vec<i32> = d.members.iter().map(|m| m.user_id).collect();
@@ -203,7 +206,15 @@ fn results(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetai
                         old: None,
                     });
                 }
-                if ui.button("Recalculate").clicked() {
+                if is_placeholder(c.id) {
+                    if ui.button("Connect to PDGA").clicked() {
+                        editor.open(Dialog::AddCompetition {
+                            tournament: t.id,
+                            added: t.competitions.clone(),
+                            picker: EventPicker::connect(c.id, &c.name, c.level, c.start_date),
+                        });
+                    }
+                } else if ui.button("Recalculate").clicked() {
                     editor.open(Dialog::recalculate(t.id, c));
                 }
                 if ui.button("Edit").clicked() {

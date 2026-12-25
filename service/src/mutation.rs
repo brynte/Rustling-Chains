@@ -137,7 +137,7 @@ pub async fn refresh_user_scores_in_fantasy(
     let competition_ids = crate::get_competitions_in_fantasy_tournament(db, fantasy_tournament_id as i32)
         .await?
         .into_iter()
-        .filter(|comp| comp.status == CompetitionStatus::Running)
+        .filter(|comp| comp.status == CompetitionStatus::Running && !crate::placeholder::is_placeholder(comp.id))
         .map(|c| c.id as u32)
         .collect_vec();
 

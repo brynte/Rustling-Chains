@@ -216,15 +216,15 @@ fn unique_user(e: DbErr) -> GenericError {
     unique_or(e, if email { EMAIL_TAKEN } else { "Username already taken" })
 }
 
-async fn begin(db: &DatabaseConnection) -> Result<DatabaseTransaction> {
+pub(crate) async fn begin(db: &DatabaseConnection) -> Result<DatabaseTransaction> {
     db.begin().await.map_err(db_error)
 }
 
-async fn commit(txn: DatabaseTransaction) -> Result<()> {
+pub(crate) async fn commit(txn: DatabaseTransaction) -> Result<()> {
     txn.commit().await.map_err(db_error)
 }
 
-fn checked_name(name: &str) -> Result<String> {
+pub(crate) fn checked_name(name: &str) -> Result<String> {
     match name.trim() {
         "" => Err(GenericError::BadRequest("The name must not be empty")),
         name => Ok(name.to_owned()),
@@ -686,6 +686,7 @@ pub async fn delete_tournament(db: &DatabaseConnection, id: i32) -> Result<()> {
         .exec(&txn)
         .await
         .map_err(db_error)?;
+    crate::placeholder::delete_unused(&txn).await?;
     commit(txn).await
 }
 
@@ -829,7 +830,7 @@ pub async fn update_competition(db: &DatabaseConnection, id: i32, new: Competiti
     Ok(())
 }
 
-async fn require_competition(db: &impl ConnectionTrait, tournament_id: i32, id: i32) -> Result<()> {
+pub(crate) async fn require_competition(db: &impl ConnectionTrait, tournament_id: i32, id: i32) -> Result<()> {
     competition_in_fantasy_tournament::Entity::find()
         .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
         .filter(competition_in_fantasy_tournament::Column::CompetitionId.eq(id))
@@ -858,6 +859,7 @@ pub async fn remove_competition(db: &DatabaseConnection, tournament_id: i32, id:
         .exec(&txn)
         .await
         .map_err(db_error)?;
+    crate::placeholder::delete_unused(&txn).await?;
     commit(txn).await
 }
 
@@ -865,6 +867,11 @@ pub async fn remove_competition(db: &DatabaseConnection, tournament_id: i32, id:
 /// set by an admin stay.
 pub async fn recalculate(db: &DatabaseConnection, tournament_id: i32, id: i32) -> Result<()> {
     require_competition(db, tournament_id, id).await?;
+    if crate::placeholder::is_placeholder(id) {
+        return Err(GenericError::BadRequest(
+            "Connect the placeholder to its PDGA event first",
+        ));
+    }
     let info = CompetitionInfo::from_web(id as u32).await?;
     let txn = begin(db).await?;
     info.save_round_scores(&txn).await?;

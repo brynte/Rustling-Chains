@@ -266,3 +266,13 @@ pub(crate) async fn get_trade_log(db: &State<DatabaseConnection>, tournament_id:
         .await
         .into()
 }
+
+/// Upcoming PDGA events of the levels that give points
+#[openapi(tag = "Competition")]
+#[get("/upcoming-events")]
+pub(crate) async fn get_upcoming_events(
+    user: authenticate::UserAuthentication,
+) -> Result<Json<service::calendar::Calendar>, GenericError> {
+    user.to_user_model()?;
+    Ok(Json(service::calendar::upcoming()))
+}

@@ -4,7 +4,7 @@ use crate::admin_dialog::{Dialog, Editor};
 use crate::api::Load;
 use crate::route::Route;
 use crate::theme;
-use crate::types::{AdminCompetition, Overview};
+use crate::types::{is_placeholder, AdminCompetition, Overview};
 use crate::widgets::{self, Cx};
 use egui::{RichText, Ui};
 
@@ -125,9 +125,13 @@ impl AdminPage {
 }
 
 pub fn describe(c: &AdminCompetition) -> String {
+    let id = if is_placeholder(c.id) {
+        "Placeholder".to_owned()
+    } else {
+        format!("PDGA {}", c.id)
+    };
     format!(
-        "PDGA {} · {} · {} · {}",
-        c.id,
+        "{id} · {} · {} · {}",
         c.start_date,
         c.level.label(),
         c.status.label()

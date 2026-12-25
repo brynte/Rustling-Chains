@@ -1,6 +1,7 @@
 //! The dialogs in which an admin changes things. One is open at a time.
 
 use crate::api::{Api, Pending, Submit};
+use crate::event_picker::EventPicker;
 use crate::types::*;
 use crate::widgets::{self, Cx};
 use chrono::{NaiveDate, NaiveDateTime};
@@ -68,8 +69,9 @@ pub enum Dialog {
     },
     AddCompetition {
         tournament: i32,
-        number: String,
-        level: Level,
+        /// The competitions it already has.
+        added: Vec<i32>,
+        picker: EventPicker,
     },
     Competition {
         id: i32,
@@ -174,7 +176,7 @@ impl Dialog {
             Self::Member { adding: true, .. } => "Add participant",
             Self::Member { .. } => "Edit participant",
             Self::Pick { .. } => "Set pick",
-            Self::AddCompetition { .. } => "Add competition",
+            Self::AddCompetition { picker, .. } => picker.title(),
             Self::Competition { .. } => "Edit competition",
             Self::Score { .. } => "Set points",
             Self::Confirm { title, .. } => title,
@@ -251,16 +253,11 @@ impl Dialog {
                 }),
             ),
             Self::AddCompetition {
-                tournament,
-                number,
-                level,
-            } => Change::post(
-                format!("/fantasy-tournament/{tournament}/competition/add"),
-                json!(AddCompetition {
-                    competition_id: number.trim().parse().ok()?,
-                    level: *level,
-                }),
-            ),
+                tournament, picker, ..
+            } => {
+                let (path, body) = picker.request(*tournament)?;
+                Change::post(path, body)
+            }
             Self::Competition {
                 id,
                 name,
@@ -460,18 +457,9 @@ impl Dialog {
                     }
                 }
             }
-            Self::AddCompetition { number, level, .. } => {
-                ui.label("PDGA event number");
-                ui.add(widgets::field(number).desired_width(wide));
-                widgets::muted(
-                    ui,
-                    "The number last in the address of the event's page on pdga.com.",
-                );
-                widgets::choice(ui, level, &Level::ALL, Level::label);
-                widgets::muted(
-                    ui,
-                    "If the competition is already on the site it keeps its level.",
-                );
+            Self::AddCompetition { added, picker, .. } => {
+                picker.show(ui, added);
+                widgets::muted(ui, "If the competition is already on the site it keeps its tier.");
             }
             Self::Competition {
                 name,
@@ -593,11 +581,15 @@ impl Editor {
             cx.toasts.add(ctx, "Saved");
             return change;
         }
+        if let Dialog::AddCompetition { picker, .. } = dialog {
+            picker.poll(ctx, cx.api);
+        }
         let title = dialog.title().to_owned();
         let change = dialog.change();
         let busy = self.submit.busy();
         let button = match dialog {
             Dialog::Confirm { button, .. } => button,
+            Dialog::AddCompetition { picker, .. } => picker.button(),
             _ => "Save",
         };
         let ((next, (send, cancel)), close) = widgets::dialog(ctx, &title, |ui| {

@@ -110,6 +110,38 @@ impl Level {
     }
 }
 
+/// An event in PDGA's calendar that has not been played yet.
+#[derive(Clone, Debug, Deserialize)]
+pub struct UpcomingEvent {
+    pub id: u32,
+    pub name: String,
+    pub level: Level,
+    pub dates: String,
+    pub city: String,
+    pub region: Option<String>,
+    pub country: String,
+}
+
+impl UpcomingEvent {
+    pub fn place(&self) -> String {
+        let parts = [
+            self.city.as_str(),
+            self.region.as_deref().unwrap_or(""),
+            &self.country,
+        ];
+        let parts: Vec<_> = parts.into_iter().filter(|p| !p.is_empty()).collect();
+        parts.join(", ")
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Calendar {
+    pub events: Vec<UpcomingEvent>,
+    /// The server is still collecting them.
+    pub fetching: bool,
+    pub failed: bool,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct Competition {
     pub name: String,
@@ -118,10 +150,9 @@ pub struct Competition {
     pub start_date: NaiveDate,
 }
 
-#[derive(Debug, Serialize)]
-pub struct AddCompetition {
-    pub competition_id: u32,
-    pub level: Level,
+/// A competition that is not in PDGA's calendar yet has a negative id.
+pub fn is_placeholder(competition: i32) -> bool {
+    competition < 0
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
