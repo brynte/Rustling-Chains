@@ -14,6 +14,14 @@ pub enum Route {
         tournament: i32,
         competition: i32,
     },
+    Account,
+    Admin,
+    AdminTournament(i32),
+}
+
+/// The secret in the link of a "forgot your password" mail.
+pub fn reset_token(hash: &str) -> Option<&str> {
+    hash.strip_prefix("#/reset/").filter(|t| !t.is_empty())
 }
 
 impl Route {
@@ -35,6 +43,9 @@ impl Route {
                     competition,
                 })
             }
+            ["account"] => Some(Self::Account),
+            ["admin"] => Some(Self::Admin),
+            ["admin", "tournament", t] => id(t).map(Self::AdminTournament),
             _ => None,
         }
         .unwrap_or_default()
@@ -51,6 +62,9 @@ impl Route {
             } => {
                 format!("#/tournament/{tournament}/competition/{competition}")
             }
+            Self::Account => "#/account".into(),
+            Self::Admin => "#/admin".into(),
+            Self::AdminTournament(t) => format!("#/admin/tournament/{t}"),
         }
     }
 
@@ -58,7 +72,8 @@ impl Route {
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::Tournaments => None,
-            Self::Tournament(_) => Some(Self::Tournaments),
+            Self::Tournament(_) | Self::Account | Self::Admin => Some(Self::Tournaments),
+            Self::AdminTournament(_) => Some(Self::Admin),
             Self::Picks { tournament, .. } | Self::Scores { tournament, .. } => {
                 Some(Self::Tournament(tournament))
             }
@@ -68,7 +83,14 @@ impl Route {
 
 #[cfg(test)]
 mod tests {
-    use super::Route;
+    use super::{reset_token, Route};
+
+    #[test]
+    fn reset_links() {
+        assert_eq!(reset_token("#/reset/aB3"), Some("aB3"));
+        assert_eq!(reset_token("#/reset/"), None);
+        assert_eq!(reset_token("#/admin"), None);
+    }
 
     #[test]
     fn round_trips() {
@@ -83,6 +105,9 @@ mod tests {
                 tournament: 3,
                 competition: 78195,
             },
+            Route::Account,
+            Route::Admin,
+            Route::AdminTournament(3),
         ] {
             assert_eq!(Route::parse(&r.hash()), r);
         }

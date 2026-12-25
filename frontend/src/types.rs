@@ -25,11 +25,33 @@ impl Division {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum InvitationStatus {
     Accepted,
     Pending,
     Declined,
+}
+
+impl InvitationStatus {
+    pub const ALL: [Self; 3] = [Self::Accepted, Self::Pending, Self::Declined];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Accepted => "Accepted",
+            Self::Pending => "Invited",
+            Self::Declined => "Declined",
+        }
+    }
+}
+
+/// The logged in user.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Me {
+    pub id: i32,
+    pub username: String,
+    pub admin: bool,
+    /// Missing for accounts from before addresses were required.
+    pub email: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -150,6 +172,115 @@ pub enum ExchangeWindow {
     Closed,
     /// No competition is planned or finished yet.
     NotScheduled,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum CompetitionStatus {
+    NotStarted,
+    Running,
+    Finished,
+}
+
+impl CompetitionStatus {
+    pub const ALL: [Self; 3] = [Self::NotStarted, Self::Running, Self::Finished];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::NotStarted => "Not started",
+            Self::Running => "Running",
+            Self::Finished => "Finished",
+        }
+    }
+}
+
+/// Everything on the site, for admins (`service/src/admin.rs`).
+#[derive(Clone, Debug, Deserialize)]
+pub struct Overview {
+    pub users: Vec<AdminUser>,
+    pub tournaments: Vec<AdminTournament>,
+    pub competitions: Vec<AdminCompetition>,
+}
+
+impl Overview {
+    pub fn username(&self, id: i32) -> &str {
+        self.users
+            .iter()
+            .find(|u| u.id == id)
+            .map_or("Unknown user", |u| &u.username)
+    }
+
+    pub fn competition(&self, id: i32) -> Option<&AdminCompetition> {
+        self.competitions.iter().find(|c| c.id == id)
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminUser {
+    pub id: i32,
+    pub username: String,
+    pub email: Option<String>,
+    pub admin: bool,
+    pub tournaments: usize,
+    pub sessions: usize,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminTournament {
+    pub id: i32,
+    pub name: String,
+    pub owner_id: i32,
+    pub max_picks_per_user: i32,
+    pub bench_size: i32,
+    pub divisions: Vec<Division>,
+    pub participants: usize,
+    pub competitions: Vec<i32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminCompetition {
+    pub id: i32,
+    pub name: String,
+    pub level: Level,
+    pub status: CompetitionStatus,
+    pub start_date: NaiveDate,
+    pub ended_at: Option<DateTime<FixedOffset>>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct TournamentDetails {
+    pub members: Vec<Member>,
+    pub picks: Vec<AdminPick>,
+    pub scores: Vec<AdminScore>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Member {
+    pub user_id: i32,
+    pub status: InvitationStatus,
+    pub score: i32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminPick {
+    pub id: i32,
+    pub user_id: i32,
+    pub division: Division,
+    pub slot: i32,
+    pub pdga_number: i32,
+    pub name: String,
+    pub benched: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct AdminScore {
+    pub id: i32,
+    pub user_id: i32,
+    pub competition_id: i32,
+    pub pdga_number: i32,
+    pub name: String,
+    pub score: i32,
+    /// Set by an admin, so not touched by the automatic calculation.
+    pub manual: bool,
 }
 
 #[cfg(test)]

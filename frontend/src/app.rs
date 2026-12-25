@@ -1,22 +1,27 @@
 //! The frame around the pages: session, address, top bar.
 
+use crate::account::{AccountPage, EmailForm};
+use crate::admin::AdminPage;
+use crate::admin_tournament::AdminTournamentPage;
 use crate::api::{Api, Load, Submit};
-use crate::login_form;
+use crate::login_form::{self, Mode, Sent};
 use crate::picks::PicksPage;
-use crate::route::Route;
+use crate::route::{reset_token, Route};
 use crate::scores::ScoresPage;
 use crate::theme;
 use crate::tournament::TournamentPage;
 use crate::tournaments::TournamentsPage;
-use crate::widgets::{Cx, Toasts};
+use crate::types::Me;
+use crate::widgets::{Ask, Cx, Toasts};
 use egui::RichText;
-use serde::Serialize;
+use serde_json::json;
+use std::rc::Rc;
 
 enum Session {
     /// Asking the server who the cookie belongs to.
-    Checking(Load<i32>),
+    Checking(Load<Me>),
     LoggedOut,
-    LoggedIn(i32),
+    LoggedIn(Rc<Me>),
 }
 
 enum Page {
@@ -24,18 +29,20 @@ enum Page {
     Tournament(TournamentPage),
     Picks(PicksPage),
     Scores(ScoresPage),
-}
-
-#[derive(Serialize)]
-struct Credentials {
-    username: String,
-    password: String,
+    Account(AccountPage),
+    Admin(AdminPage),
+    AdminTournament(AdminTournamentPage),
 }
 
 pub struct App {
     api: Api,
     session: Session,
+    mode: Mode,
     login: Submit,
+    /// Good news above the login form.
+    info: &'static str,
+    /// Shown to accounts without an e-mail address, which must give one first.
+    email: EmailForm,
     logout: Submit,
     route: Route,
     page: Option<Page>,
@@ -49,9 +56,12 @@ impl App {
         login_form::install(&cc.egui_ctx);
         let api = Api::new(&origin(), cc.egui_ctx.clone());
         Self {
-            session: Session::Checking(Load::new(api.get("/my-id"))),
+            session: Session::Checking(Load::new(api.get("/me"))),
             api,
+            mode: Mode::Login,
             login: Submit::default(),
+            info: "",
+            email: EmailForm::default(),
             logout: Submit::default(),
             route: Route::parse(&current_hash()),
             page: None,
@@ -60,16 +70,16 @@ impl App {
     }
 
     fn check_session(&mut self) {
-        self.session = Session::Checking(Load::new(self.api.get("/my-id")));
+        self.session = Session::Checking(Load::new(self.api.get("/me")));
     }
 
-    /// Everything before login. Returns the user's id once known.
-    fn logged_in(&mut self, ui: &mut egui::Ui) -> Option<i32> {
+    /// Everything before login. Returns the user once known.
+    fn logged_in(&mut self, ui: &mut egui::Ui) -> Option<Rc<Me>> {
         if let Session::Checking(load) = &mut self.session {
             if load.poll(&self.api) {
-                self.session = match load.get() {
-                    Some(Ok(id)) => Session::LoggedIn(*id),
-                    Some(Err(_)) | None => Session::LoggedOut,
+                self.session = match load.ok() {
+                    Some(me) => Session::LoggedIn(Rc::new(me.clone())),
+                    None => Session::LoggedOut,
                 };
                 self.api.take_unauthorized();
             }
@@ -79,34 +89,95 @@ impl App {
             self.page = None;
             self.login.error = Some("Your session has ended. Log in again.".into());
         }
+        // A mailed link works whoever is logged in.
+        let hash = current_hash();
+        let token = reset_token(&hash);
+        if token.is_some() != (self.mode == Mode::Reset) {
+            self.switch(if token.is_some() { Mode::Reset } else { Mode::Login });
+        }
         match &self.session {
-            Session::LoggedIn(id) => {
+            Session::LoggedIn(me) if token.is_none() => {
                 login_form::hide();
-                return Some(*id);
+                return Some(me.clone());
             }
-            Session::Checking(_) => {
+            Session::Checking(_) if token.is_none() => {
                 egui::CentralPanel::default().show(ui, |ui| ui.centered_and_justified(|ui| ui.spinner()));
             }
-            Session::LoggedOut => {
+            _ => {
                 egui::CentralPanel::default().show(ui, |_| {});
-                if let Some(sent) = login_form::take().filter(|_| !self.login.busy()) {
-                    let path = if sent.register { "/create-user" } else { "/login" };
-                    let body = Credentials {
-                        username: sent.username.trim().to_owned(),
-                        password: sent.password,
-                    };
-                    self.login.start(self.api.post(path, Some(&body)));
-                }
-                if self.login.poll(&self.api) {
-                    self.check_session();
-                }
-                login_form::show(self.login.busy(), self.login.error.as_deref().unwrap_or(""));
+                self.login_form(token.unwrap_or_default());
             }
         }
         None
     }
 
-    fn top_bar(&mut self, ui: &mut egui::Ui, go: &mut Option<Route>) {
+    fn switch(&mut self, mode: Mode) {
+        self.mode = mode;
+        self.info = "";
+        self.login.error = None;
+    }
+
+    fn login_form(&mut self, token: &str) {
+        match login_form::take().filter(|_| !self.login.busy()) {
+            Some(Sent::Switch(mode)) => {
+                if self.mode == Mode::Reset {
+                    set_hash(Route::Tournaments);
+                }
+                self.switch(mode);
+            }
+            Some(Sent::Fields {
+                username,
+                email,
+                password,
+            }) => {
+                let username = username.trim();
+                let (path, body) = match self.mode {
+                    Mode::Login => ("/login", json!({"username": username, "password": password})),
+                    Mode::Register => (
+                        "/create-user",
+                        json!({"username": username, "email": email, "password": password}),
+                    ),
+                    Mode::Forgot => ("/password-reset", json!({"login": username})),
+                    Mode::Reset => (
+                        "/password-reset/confirm",
+                        json!({"token": token, "password": password}),
+                    ),
+                };
+                self.info = "";
+                self.login.start(self.api.post(path, Some(&body)));
+            }
+            None => {}
+        }
+        if self.login.poll(&self.api) {
+            match self.mode {
+                Mode::Login | Mode::Register => {
+                    self.mode = Mode::Login;
+                    self.check_session();
+                    return;
+                }
+                Mode::Forgot => {
+                    self.switch(Mode::Login);
+                    self.info = "If there is such an account, a link is on its way to its e-mail address.";
+                }
+                Mode::Reset => {
+                    // Every session of the account has ended.
+                    self.session = Session::LoggedOut;
+                    self.page = None;
+                    set_hash(Route::Tournaments);
+                    self.switch(Mode::Login);
+                    self.info = "Your password is changed. Log in with the new one.";
+                }
+            }
+        }
+        login_form::show(login_form::State {
+            mode: self.mode,
+            busy: self.login.busy(),
+            info: self.info,
+            error: self.login.error.as_deref().unwrap_or(""),
+        });
+    }
+
+    fn top_bar(&mut self, ui: &mut egui::Ui, me: &Me, go: &mut Option<Route>) {
         let frame = egui::Frame::new()
             .fill(theme::CARD)
             .inner_margin(egui::Margin::symmetric(14, 8));
@@ -117,18 +188,21 @@ impl App {
                         *go = Some(parent);
                     }
                 }
-                ui.label(
-                    RichText::new("Rustling Chains")
-                        .size(18.0)
-                        .strong()
-                        .color(theme::ACCENT),
-                );
+                // A phone has no room for the name beside all the buttons.
+                if ui.available_width() > 320.0 {
+                    ui.label(
+                        RichText::new("Rustling Chains")
+                            .size(18.0)
+                            .strong()
+                            .color(theme::ACCENT),
+                    );
+                }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui
-                        .add_enabled(!self.logout.busy(), egui::Button::new("Log out"))
-                        .clicked()
-                    {
-                        self.logout.start(self.api.post("/logout", None::<&()>));
+                    if ui.button("Account").clicked() {
+                        *go = Some(Route::Account);
+                    }
+                    if me.admin && ui.button("Admin").clicked() {
+                        *go = Some(Route::Admin);
                     }
                 });
             });
@@ -158,15 +232,22 @@ impl eframe::App for App {
         }
 
         let mut go = None;
-        self.top_bar(ui, &mut go);
+        let mut ask = None;
+        self.top_bar(ui, &me, &mut go);
         let mut cx = Cx {
             api: &self.api,
-            me,
+            me: me.id,
+            user: &me,
+            ask: &mut ask,
             go: &mut go,
             toasts: &mut self.toasts,
         };
         let route = self.route;
+        let email = &mut self.email;
         let page = self.page.get_or_insert_with(|| match route {
+            Route::Account => Page::Account(AccountPage::default()),
+            Route::Admin => Page::Admin(AdminPage::new(&cx)),
+            Route::AdminTournament(id) => Page::AdminTournament(AdminTournamentPage::new(&cx, id)),
             Route::Tournaments => Page::Tournaments(TournamentsPage::new(&cx)),
             Route::Tournament(id) => Page::Tournament(TournamentPage::new(&cx, id)),
             Route::Picks { tournament, user } => Page::Picks(PicksPage::new(&cx, tournament, user)),
@@ -181,10 +262,10 @@ impl eframe::App for App {
                 .auto_shrink(false)
                 .show(ui, |ui| {
                     // Only the three columns of a tournament need a wide page.
-                    let max = if matches!(route, Route::Tournament(_)) {
-                        1200.0
-                    } else {
-                        700.0
+                    let max = match route {
+                        Route::Tournament(_) => 1200.0,
+                        Route::Admin | Route::AdminTournament(_) => 900.0,
+                        _ => 700.0,
                     };
                     let width = ui.available_width().min(max);
                     let side = (ui.available_width() - width) / 2.0;
@@ -199,6 +280,10 @@ impl eframe::App for App {
                                 ui.set_width(width);
                                 ui.add_space(6.0);
                                 match page {
+                                    _ if me.email.is_none() => email.first(ui, &mut cx),
+                                    Page::Account(p) => p.show(ui, &mut cx),
+                                    Page::Admin(p) => p.show(ui, &mut cx),
+                                    Page::AdminTournament(p) => p.show(ui, &mut cx),
                                     Page::Tournaments(p) => p.show(ui, &mut cx),
                                     Page::Tournament(p) => p.show(ui, &mut cx),
                                     Page::Picks(p) => p.show(ui, &mut cx),
@@ -211,6 +296,13 @@ impl eframe::App for App {
                 });
         });
         self.toasts.show(ui.ctx());
+        match ask {
+            Some(Ask::LogOut) if !self.logout.busy() => {
+                self.logout.start(self.api.post("/logout", None::<&()>));
+            }
+            Some(Ask::ReloadMe) => self.check_session(),
+            _ => {}
+        }
         if let Some(route) = go {
             set_hash(route);
             ui.ctx().request_repaint();

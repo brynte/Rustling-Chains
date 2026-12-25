@@ -22,17 +22,26 @@ pub enum Auth {
     Cookie(String),
 }
 /// `verify` returns `Ok(false)` for a wrong password, so `is_ok()` is not enough.
-fn password_matches(password: &str, hashed_password: &str) -> bool {
+pub(crate) fn password_matches(password: &str, hashed_password: &str) -> bool {
     verify(password, hashed_password).unwrap_or(false)
 }
 
-pub async fn authenticate(db: &DatabaseConnection, username: String, auth: Auth) -> Result<bool, DbErr> {
-    let user = User::find()
-        .filter(user::Column::Name.eq(username))
+/// Finds the account by username or, failing that, by e-mail address.
+pub async fn find_by_login(db: &DatabaseConnection, login: &str) -> Result<Option<user::Model>, DbErr> {
+    use sea_orm::sea_query::Func;
+    let login = login.trim();
+    let by_name = User::find().filter(user::Column::Name.eq(login)).one(db).await?;
+    if by_name.is_some() {
+        return Ok(by_name);
+    }
+    User::find()
+        .filter(Expr::expr(Func::lower(Expr::col(user::Column::Email))).eq(login.to_lowercase()))
         .one(db)
-        .await?;
+        .await
+}
 
-    if let Some(user) = user {
+pub async fn authenticate(db: &DatabaseConnection, username: String, auth: Auth) -> Result<bool, DbErr> {
+    if let Some(user) = find_by_login(db, &username).await? {
         match auth {
             Auth::Password(password) => {
                 let user_auth = UserAuthentication::find()

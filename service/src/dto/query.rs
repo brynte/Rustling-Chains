@@ -12,6 +12,7 @@ impl UserLogin {
             id: NotSet,
             name: Set(self.username.clone()),
             admin: Set(false),
+            email: Set(Some(self.email.clone())),
         }
     }
     pub(super) fn active_authentication(
@@ -38,6 +39,7 @@ impl UserScore {
             fantasy_tournament_id: Set(self.fantasy_tournament_id as i32),
             competition_id: Set(competition_id),
             pdga_number: Set(self.pdga_num as i32),
+            manual: Set(false),
         }
     }
 }

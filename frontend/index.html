@@ -32,26 +32,42 @@
       font-weight: 600; cursor: pointer; background: #ff9400; color: #1a1611; }
     #login-form button[value=register] { background: #40362a; color: #ece4d8; }
     #login-form :disabled { opacity: .6; cursor: default; }
+    #login-form button.link { flex: none; padding: 4px; background: none; color: #a99c89;
+      font-weight: 400; text-decoration: underline; }
     #login-form p { margin: 0; color: #ff8a80; }
+    #login-form p[role=status] { color: #ece4d8; }
+    #login-form:not([data-mode=register]) .email,
+    #login-form[data-mode=forgot] .password,
+    #login-form[data-mode=reset] .username,
+    #login-form:not([data-mode=login]) button:is([value=register], [value=forgot]),
+    #login-form[data-mode=login] button[value=back] { display: none; }
     #login-form p:empty { display: none; }
   </style>
 </head>
 <body>
   <canvas id="canvas"></canvas>
   <div id="loading">Loading…</div>
-  <form id="login-form" method="post" action="" autocomplete="on" hidden>
+  <!-- login_form.rs sets data-mode: login, register, forgot or reset. The first
+       button is the one Enter presses, so it serves every mode. -->
+  <form id="login-form" data-mode="login" method="post" action="" autocomplete="on" hidden>
     <h1>Rustling Chains</h1>
-    <label>Username
+    <p role="status"></p>
+    <label class="username"><span>Username or e-mail address</span>
       <input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
     </label>
-    <label>Password
+    <label class="email">E-mail address
+      <input name="email" type="email" autocomplete="email" required>
+    </label>
+    <label class="password"><span>Password</span>
       <input name="password" type="password" autocomplete="current-password" required>
     </label>
     <div class="buttons">
-      <button type="submit" value="login">Log in</button>
-      <button type="submit" value="register">Register</button>
+      <button type="submit" value="send">Log in</button>
+      <button type="submit" value="register" formnovalidate>Register</button>
     </div>
     <p role="alert"></p>
+    <button class="link" type="submit" value="forgot" formnovalidate>Forgot your password?</button>
+    <button class="link" type="submit" value="back" formnovalidate>Back to login</button>
   </form>
 </body>
 </html>

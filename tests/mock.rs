@@ -65,6 +65,7 @@ mod tests {
     async fn create_user(client: &Client) {
         let u = UserLogin {
             username: "test_user".to_string(),
+            email: "test@example.com".to_string(),
             password: "test_password".to_string(),
         };
         let res = client.post("/create-user").json(&u).dispatch().await;

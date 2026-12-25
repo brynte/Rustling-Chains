@@ -60,7 +60,12 @@ impl ScoresPage {
                         for s in &u.competition_scores.scores {
                             line(
                                 ui,
-                                RichText::new(format!("#{}  {}", s.placement, s.player.name)),
+                                if s.placement == 0 {
+                                    // Set by an admin for a player without results
+                                    RichText::new(&s.player.name)
+                                } else {
+                                    RichText::new(format!("#{}  {}", s.placement, s.player.name))
+                                },
                                 RichText::new(s.score.to_string()),
                             );
                         }

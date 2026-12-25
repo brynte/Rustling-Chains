@@ -25,7 +25,7 @@ impl From<entity::player::Model> for Player {
 #[derive(Debug, Serialize, JsonSchema)]
 struct PlayerCompetitionScore {
     player: Player,
-    score: u8,
+    score: i32,
     placement: u32,
 }
 
@@ -66,14 +66,15 @@ impl PlayerCompetitionScore {
                     })?;
             players.sort_by(|a, b| a.round.cmp(&b.round));
 
-            if players.is_empty() {
+            // A score set by an admin counts also for a player without results
+            if players.is_empty() && !score_model.manual {
                 warn!("Player does not have any round scores");
                 return Ok(None);
             }
             Ok(Some(Self {
                 player: Player::from(player_model),
-                score: score_model.score as u8,
-                placement: players.last().unwrap().placement as u32,
+                score: score_model.score,
+                placement: players.last().map_or(0, |p| p.placement as u32),
             }))
         } else {
             Ok(None)
@@ -118,8 +119,8 @@ impl CompetitionScores {
         Ok(Self(scores))
     }
 
-    pub fn total_score(&self) -> u32 {
-        self.0.iter().map(|x| x.score as u32).sum()
+    pub fn total_score(&self) -> i32 {
+        self.0.iter().map(|x| x.score).sum()
     }
 }
 impl Serialize for CompetitionScores {

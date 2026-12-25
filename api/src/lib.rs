@@ -13,11 +13,15 @@ use rocket_okapi::settings::UrlObject;
 use rocket_okapi::swagger_ui::{make_swagger_ui, SwaggerUIConfig};
 use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 
+use account::*;
+use admin::*;
 use authenticate::*;
 use mutation::*;
 use query::*;
 use service::*;
 
+pub mod account;
+pub mod admin;
 pub mod authenticate;
 pub mod mutation;
 pub mod query;
@@ -80,7 +84,29 @@ pub fn routes() -> Vec<Route> {
         change_passsword,
         get_exchange_window,
         get_trade_log,
-        get_all_picks
+        get_all_picks,
+        get_me,
+        set_my_email,
+        change_my_password,
+        request_password_reset,
+        confirm_password_reset,
+        admin_overview,
+        admin_tournament,
+        admin_create_user,
+        admin_update_user,
+        admin_delete_user,
+        admin_logout_user,
+        admin_update_tournament,
+        admin_delete_tournament,
+        admin_set_member,
+        admin_remove_member,
+        admin_set_pick,
+        admin_remove_pick,
+        admin_update_competition,
+        admin_remove_competition,
+        admin_recalculate,
+        admin_set_score,
+        admin_remove_score,
     ]
 }
 

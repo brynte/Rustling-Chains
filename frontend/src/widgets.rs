@@ -3,13 +3,23 @@
 use crate::api::{Api, Load};
 use crate::route::Route;
 use crate::theme;
+use crate::types::Me;
 use egui::{Color32, RichText, Ui};
+
+pub enum Ask {
+    LogOut,
+    /// The user's own details have changed.
+    ReloadMe,
+}
 
 /// What a page needs from the app while it is drawn.
 pub struct Cx<'a> {
     pub api: &'a Api,
     /// The id of the logged in user.
     pub me: i32,
+    pub user: &'a Me,
+    /// Something the page asks of the app.
+    pub ask: &'a mut Option<Ask>,
     pub go: &'a mut Option<Route>,
     pub toasts: &'a mut Toasts,
 }
@@ -161,4 +171,24 @@ pub fn entered(ui: &Ui, field: &egui::Response) -> bool {
         field.request_focus();
     }
     entered
+}
+
+/// A field for a password.
+pub fn secret(text: &mut String) -> egui::TextEdit<'_> {
+    field(text).password(true).desired_width(340.0)
+}
+
+/// A heading for the next part of a page.
+pub fn section(ui: &mut Ui, title: &str) {
+    ui.add_space(14.0);
+    ui.label(RichText::new(title).size(17.0).strong().color(theme::ACCENT));
+}
+
+/// Buttons to choose between a few values.
+pub fn choice<T: Copy + PartialEq>(ui: &mut Ui, value: &mut T, all: &[T], label: fn(T) -> &'static str) {
+    ui.horizontal_wrapped(|ui| {
+        for &one in all {
+            ui.selectable_value(value, one, label(one));
+        }
+    });
 }

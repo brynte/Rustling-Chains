@@ -8,6 +8,8 @@ mod m20240106_182527_make_usernames_more_unique;
 mod m20240106_191136_users_in_fantasy_tournament;
 mod m20240317_131336_log_exchanges;
 mod m20240506_172259_add_round_type;
+mod m20261225_120000_manual_scores;
+mod m20261225_130000_emails_and_password_resets;
 mod macros;
 
 pub struct Migrator;
@@ -24,6 +26,8 @@ impl MigratorTrait for Migrator {
             Box::new(m20240106_191136_users_in_fantasy_tournament::Migration),
             Box::new(m20240317_131336_log_exchanges::Migration),
             Box::new(m20240506_172259_add_round_type::Migration),
+            Box::new(m20261225_120000_manual_scores::Migration),
+            Box::new(m20261225_130000_emails_and_password_resets::Migration),
         ]
     }
 }

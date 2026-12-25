@@ -12,6 +12,8 @@ pub struct Model {
     pub score: i32,
     pub competition_id: i32,
     pub pdga_number: i32,
+    /// Set by an admin; the automatic calculation leaves it alone
+    pub manual: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

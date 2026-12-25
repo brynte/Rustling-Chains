@@ -2,6 +2,10 @@
 // The app only runs in a browser; natively this crate is built for its tests.
 #![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
 
+mod account;
+mod admin;
+mod admin_dialog;
+mod admin_tournament;
 mod api;
 mod app;
 mod login_form;

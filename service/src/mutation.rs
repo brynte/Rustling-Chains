@@ -251,6 +251,11 @@ pub async fn insert_competition_in_fantasy(
                             "Unable to insert competition into fanatasy tournament due to unknown db error",
                         )
                     })?;
+                    // The players' divisions are gone if the tournament that knew them was deleted
+                    let competition = dto::CompetitionInfo::from_web(competition_id).await?;
+                    competition
+                        .insert_players(db, Some(fantasy_tournament_id as i32))
+                        .await?;
                     Ok(())
                 }
             }
@@ -269,7 +274,7 @@ pub async fn insert_competition_in_fantasy(
 }
 
 pub async fn update_password(
-    db: &DatabaseConnection,
+    db: &impl ConnectionTrait,
     user_id: i32,
     new_password: String,
 ) -> Result<(), GenericError> {

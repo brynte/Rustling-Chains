@@ -102,7 +102,13 @@ impl UserLogin {
             .await
             .map_err(|e| {
                 e.sql_err()
-                    .map(|_| GenericError::Conflict("Username already taken"))
+                    .map(|e| {
+                        GenericError::Conflict(if e.to_string().contains("user_email_lower_unique") {
+                            crate::account::EMAIL_TAKEN
+                        } else {
+                            "Username already taken"
+                        })
+                    })
                     .unwrap_or_else(|| GenericError::UnknownError("Unable to insert user into database"))
             })?
             .last_insert_id;
@@ -480,7 +486,8 @@ impl CompetitionInfo {
                         .and(
                             user_competition_score_in_fantasy_tournament::Column::CompetitionId
                                 .eq(self.competition_id as i32),
-                        ),
+                        )
+                        .and(user_competition_score_in_fantasy_tournament::Column::Manual.eq(false)),
                 )
                 .exec(db)
                 .await
@@ -488,6 +495,27 @@ impl CompetitionInfo {
                     error!("Unable to delete user scores from competition {:#?}", e);
                     GenericError::UnknownError("Unable to delete user scores from competition")
                 })?;
+
+            // Players whose score an admin has set keep it
+            let manual: Vec<u32> = UserCompetitionScoreInFantasyTournament::find()
+                .filter(
+                    user_competition_score_in_fantasy_tournament::Column::FantasyTournamentId
+                        .eq(fantasy_tournament_id as i32)
+                        .and(
+                            user_competition_score_in_fantasy_tournament::Column::CompetitionId
+                                .eq(self.competition_id as i32),
+                        ),
+                )
+                .all(db)
+                .await
+                .map_err(|_| GenericError::UnknownError("Unable to read manual scores"))?
+                .into_iter()
+                .map(|s| s.pdga_number as u32)
+                .collect();
+            user_scores.retain(|s| !manual.contains(&s.pdga_num));
+            if user_scores.is_empty() {
+                return Ok(());
+            }
 
             user_scores.dedup_by(|a, b| a.pdga_num == b.pdga_num);
 

@@ -115,6 +115,7 @@ pub use player_trading::{FantasyPick, FantasyPicks, PlayerTradesLog};
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone)]
 pub struct UserLogin {
     pub username: String,
+    pub email: String,
     pub password: String,
 }
 

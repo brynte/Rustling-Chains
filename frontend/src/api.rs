@@ -66,6 +66,10 @@ impl Api {
         self.change(ehttp::Method::POST, path, body)
     }
 
+    pub fn delete(&self, path: &str) -> Pending<()> {
+        self.change(ehttp::Method::DELETE, path, None::<&()>)
+    }
+
     pub fn put(&self, path: &str) -> Pending<()> {
         self.change(ehttp::Method::PUT, path, None::<&()>)
     }

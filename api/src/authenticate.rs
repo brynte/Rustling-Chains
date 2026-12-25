@@ -1,4 +1,3 @@
-use entity::prelude::User;
 use entity::{user, user_cookies};
 
 use rocket::http::{CookieJar, Status};
@@ -16,8 +15,6 @@ use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, ModelTrait, Tran
 use crate::error;
 use crate::error::{GenericError, UserError};
 use error::AuthError;
-use sea_orm::ColumnTrait;
-use sea_orm::QueryFilter;
 use user::Model as UserModel;
 use user_cookies::Model as CookieModel;
 
@@ -28,6 +25,37 @@ pub struct UserAuthentication(Authentication);
 pub struct TournamentAuthentication {
     pub user: UserAuthentication,
     is_owner: bool,
+}
+
+/// Proof that the request comes from a logged in admin.
+#[derive(OpenApiFromRequest, Debug)]
+pub struct Admin(UserModel);
+
+impl Admin {
+    pub fn id(&self) -> i32 {
+        self.0.id
+    }
+}
+
+#[rocket::async_trait]
+impl<'r> FromRequest<'r> for Admin {
+    type Error = GenericError;
+
+    async fn from_request(request: &'r Request<'_>) -> request::Outcome<Self, Self::Error> {
+        match request.guard::<UserAuthentication>().await.succeeded() {
+            Some(UserAuthentication(Authentication::Authenticated { user, .. })) if user.admin => {
+                Outcome::Success(Self(user))
+            }
+            Some(UserAuthentication(Authentication::Authenticated { .. })) => Outcome::Error((
+                Status::Forbidden,
+                GenericError::NotPermitted("Only admins may do this"),
+            )),
+            _ => Outcome::Error((
+                Status::Unauthorized,
+                AuthError::Missing("You are not logged in").into(),
+            )),
+        }
+    }
 }
 
 #[derive(OpenApiFromRequest, Debug)]
@@ -247,6 +275,14 @@ impl UserAuthentication {
         }
     }
 
+    /// The cookie value of the session asking.
+    pub fn session(&self) -> Result<&str, GenericError> {
+        match self.0 {
+            Authentication::Authenticated { ref cookie, .. } => Ok(&cookie.cookie),
+            _ => Err(AuthError::Missing("You are not logged in").into()),
+        }
+    }
+
     pub fn to_user_model(&self) -> Result<&UserModel, GenericError> {
         match self.0 {
             Authentication::Authenticated { ref user, .. } => Ok(user),
@@ -401,11 +437,7 @@ pub(crate) async fn login(
 
     match auth_result {
         Ok(true) => {
-            let user = User::find()
-                .filter(user::Column::Name.eq(login_data.username))
-                .one(db.inner())
-                .await;
-            match user {
+            match service::query::find_by_login(db.inner(), &login_data.username).await {
                 Ok(Some(user)) => {
                     service::generate_cookie(db.inner(), user.id, cookies).await?;
                     Ok("Successfully logged in".to_string())

@@ -7,6 +7,7 @@ pub mod competition_in_fantasy_tournament;
 pub mod fantasy_pick;
 pub mod fantasy_tournament;
 pub mod fantasy_tournament_division;
+pub mod password_reset;
 pub mod phantom_competition;
 pub mod phantom_competition_in_fantasy_tournament;
 pub mod player;
