@@ -42,7 +42,12 @@ mv new/bin bin
 mv new/web web
 rmdir new
 
-if [ ! -f inlogg.txt ]; then
+# Bara första gången: finns det redan en admin rörs inga lösenord.
+ADMINS=0
+if [ "$(psql -d rustlingchains -Atc "select to_regclass('\"user\"') is not null")" = t ]; then
+  ADMINS=$(psql -d rustlingchains -Atc 'select count(*) from "user" where admin')
+fi
+if [ "$ADMINS" = 0 ]; then
   PW=$(secret 20)
   printf %s "$PW" | bin/create_admin brynte
   printf 'Sajt: https://rustlingchains.levandevideo.se\nAnvändare: brynte\nLösenord: %s\n' "$PW" > inlogg.txt
