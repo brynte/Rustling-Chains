@@ -21,6 +21,11 @@ pub enum Auth {
     Password(String),
     Cookie(String),
 }
+/// `verify` returns `Ok(false)` for a wrong password, so `is_ok()` is not enough.
+fn password_matches(password: &str, hashed_password: &str) -> bool {
+    verify(password, hashed_password).unwrap_or(false)
+}
+
 pub async fn authenticate(db: &DatabaseConnection, username: String, auth: Auth) -> Result<bool, DbErr> {
     let user = User::find()
         .filter(user::Column::Name.eq(username))
@@ -35,7 +40,7 @@ pub async fn authenticate(db: &DatabaseConnection, username: String, auth: Auth)
                     .one(db)
                     .await?;
                 if let Some(user_auth) = user_auth {
-                    Ok(verify(&password, &user_auth.hashed_password).is_ok())
+                    Ok(password_matches(&password, &user_auth.hashed_password))
                 } else {
                     Ok(false)
                 }
@@ -628,4 +633,18 @@ pub async fn get_users_in_tournament(
         }
     }
     Ok(out_things)
+}
+
+#[cfg(test)]
+mod password_tests {
+    use super::password_matches;
+
+    #[test]
+    fn only_the_right_password_matches() {
+        let hashed = bcrypt::hash("right password", 4).unwrap();
+        assert!(password_matches("right password", &hashed));
+        assert!(!password_matches("wrong password", &hashed));
+        assert!(!password_matches("", &hashed));
+        assert!(!password_matches("right password", "not a hash"));
+    }
 }

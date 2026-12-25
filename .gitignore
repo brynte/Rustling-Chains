@@ -13,3 +13,6 @@ copy-prod-to-local.nu
 
 #/target
 
+
+# Raspberry Pi-bygget
+/deploy/pi/

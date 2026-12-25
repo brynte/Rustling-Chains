@@ -1,5 +1,6 @@
 use api::launch;
 use dotenvy::dotenv;
+use migration::MigratorTrait;
 use sea_orm::DatabaseConnection;
 
 use chrono::Days;
@@ -11,6 +12,12 @@ use std::time::Duration;
 #[rocket::main]
 async fn main() -> Result<(), rocket::Error> {
     dotenv().ok();
+
+    // Create or update the schema before anything reads from it
+    migration::Migrator::up(&api::get_db().await, None)
+        .await
+        .expect("database migration failed");
+
     let mut round_update_interval = tokio::time::interval(Duration::from_secs(60));
     let mut player_insert_interval = tokio::time::interval(Duration::from_secs(60 * 10));
 
@@ -42,8 +49,15 @@ async fn main() -> Result<(), rocket::Error> {
                     if chrono::Local::now().naive_local().date()
                         > comp.start_date.checked_sub_days(Days::new(2)).unwrap()
                     {
-                        let comp_info = CompetitionInfo::from_web(comp.id as u32).await.unwrap();
-                        comp_info.save_round_scores(&db).await.unwrap();
+                        // A PDGA hiccup must not end this background task
+                        match CompetitionInfo::from_web(comp.id as u32).await {
+                            Ok(comp_info) => {
+                                if let Err(e) = comp_info.save_round_scores(&db).await {
+                                    error!("Unable to save scores for competition {}: {:#?}", comp.id, e);
+                                }
+                            }
+                            Err(e) => error!("Unable to fetch competition {}: {:#?}", comp.id, e),
+                        }
                     }
                 }
             };

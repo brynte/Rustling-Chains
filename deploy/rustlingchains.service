@@ -1,0 +1,19 @@
+# systemd-tjänst på Pi:n; installeras av pi-install.sh.
+[Unit]
+Description=Rustling Chains fantasy discgolf
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=brynte
+WorkingDirectory=/home/brynte/rustlingchains
+EnvironmentFile=/home/brynte/rustlingchains/.env
+Environment=TZ=Europe/Stockholm
+ExecStart=/home/brynte/rustlingchains/bin/ctp_fantasy
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

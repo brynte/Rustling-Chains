@@ -2,12 +2,13 @@
 name = "ctp_fantasy"
 version = "0.1.0"
 edition = "2021"
+default-run = "ctp_fantasy"
 #build = "build.rs"
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
 dotenvy = "0.15.7"
-reqwest = { version = "0.12.3", features = ["json"] }
+reqwest = { version = "0.12.3", default-features = false, features = ["rustls-tls", "charset", "http2", "json"] }
 tokio = { version = "1.37.0", features = ["full"] }
 serde = "1.0.197"
 entity = { path = "entity" }
@@ -15,6 +16,8 @@ itertools = "0.13.0"
 api = { path = "api" }
 rocket = "0.5.0"
 service = {path = "service" }
+migration = { path = "migration" }
+bcrypt = "0.15.1"
 chrono = "0.4.37"
 
 
@@ -25,14 +28,15 @@ features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"]
 [workspace]
 members = [".", "entity", "service", "api", ]
 
+# rtz pulls in native-tls; build OpenSSL from source for the static Raspberry Pi binary
+[target.'cfg(target_env = "musl")'.dependencies]
+native-tls = { version = "0.2.11", features = ["vendored"] }
+
 [build-dependencies]
 dotenvy = "0.15.7"
 
 [[test]]
 name = "mock"
-
-[dev-dependencies]
-migration = { path = "./migration" }
 
 
 [profile.dev.package.rtz]

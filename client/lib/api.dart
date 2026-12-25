@@ -11,9 +11,12 @@ import 'api_classes.dart';
 class ApiService {
   static final ApiService _instance = ApiService._internal();
   final Dio _dio;
-  final url = {
-    kDebugMode ? 'http://localhost:8000/api' : 'https://rustlingchains.com/api'
-  }.first;
+  // On the web the server that serves the app also serves the API.
+  final url = kDebugMode
+      ? 'http://localhost:8000/api'
+      : kIsWeb
+          ? '${Uri.base.origin}/api'
+          : 'https://rustlingchains.levandevideo.se/api';
   final SharedPrefCookieStore _cookieStore = SharedPrefCookieStore();
 
   List<Cookie> cookies = [];
