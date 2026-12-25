@@ -127,23 +127,42 @@ impl Game {
         wished.or_else(best).cloned()
     }
 
-    /// One of the best that there is room for; mostly the very best. The players
-    /// are in the order of their ratings.
-    fn choice(&mut self, players: &[PoolPlayer], team: usize) -> Option<PoolPlayer> {
-        let mut candidates = Vec::new();
+    /// The free players that the team has room for, with how good they are for it:
+    /// the best first. Points come from the place in the own division, so ratings
+    /// are only compared within it, and with those who are likely to play.
+    fn ranked<'a>(&self, players: &'a [PoolPlayer], team: usize) -> Vec<(f32, &'a PoolPlayer)> {
+        let has = |d: Division| {
+            let own = |(t, p): &&(usize, PoolPlayer)| *t == team && p.division == d;
+            self.picks.iter().filter(own).count()
+        };
+        let fewest = self.divisions.iter().map(|d| has(*d)).min().unwrap_or(0);
+        let mut ranked = Vec::new();
         for d in Division::ALL.into_iter().filter(|d| self.room(team, *d)) {
-            // Women's and men's ratings are not compared, but their places
-            let best = players
-                .iter()
-                .filter(|p| p.division == d && self.is_free(p.pdga_number));
-            candidates.extend(best.take(4).enumerate());
+            // About as many in each division
+            let even = 0.5_f32.powi((has(d) - fewest) as i32);
+            // How many better ones to expect in a competition
+            let mut better = 0.0;
+            for p in players.iter().filter(|p| p.division == d) {
+                if self.is_free(p.pdga_number) {
+                    ranked.push((even * p.plays / (1.0 + better / 6.0), p));
+                }
+                better += p.plays;
+            }
         }
-        candidates.sort_by_key(|(place, _)| *place);
+        ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+        ranked
+    }
+
+    /// Mostly the very best, and otherwise one who is nearly as good.
+    fn choice(&mut self, players: &[PoolPlayer], team: usize) -> Option<PoolPlayer> {
+        let ranked = self.ranked(players, team);
+        let best = ranked.first()?.0;
+        let near = ranked.iter().take(5).filter(|(v, _)| *v >= best * 0.8).count();
         let mut i = 0;
-        while i + 1 < candidates.len() && self.chance.below(100) < 45 {
+        while i + 1 < near && self.chance.below(100) < 45 {
             i += 1;
         }
-        candidates.get(i).map(|(_, p)| (*p).clone())
+        ranked.get(i).map(|(_, p)| (*p).clone())
     }
 }
 
@@ -520,6 +539,9 @@ mod tests {
             name: String::new(),
             division,
             rating,
+            plays: 1.0,
+            registered: 0,
+            lists: 0,
         };
         let (m, f) = (Division::ALL[0], Division::ALL[1]);
         let players = [
@@ -575,6 +597,52 @@ mod tests {
     }
 
     #[test]
+    fn the_computer_knows_more_than_ratings() {
+        // Every woman has a lower rating than every man, and the best man is not
+        // registered
+        let players: Vec<PoolPlayer> = (0..60)
+            .map(|i| PoolPlayer {
+                pdga_number: i,
+                name: i.to_string(),
+                division: Division::ALL[i as usize / 30],
+                rating: Some(1050 - 2 * i),
+                plays: if i == 0 { 0.0 } else { 1.0 },
+                registered: usize::from(i != 0),
+                lists: 1,
+            })
+            .collect();
+        for seed in 1..40 {
+            let mut chance = Chance(seed);
+            let mut game = Game {
+                teams: 4,
+                me: 9,
+                slots: 6,
+                shared: true,
+                divisions: Division::ALL.to_vec(),
+                turns: turns(DraftModel::Snake, 4, 6, &mut chance),
+                picks: Vec::new(),
+                chance,
+                next_at: 0.0,
+                seconds: None,
+                clock: (0, 0.0),
+            };
+            while let Some(t) = game.on_turn() {
+                let p = game.choice(&players, t).unwrap();
+                game.picks.push((t, p));
+            }
+            assert!(game.is_free(0));
+            for t in 0..4 {
+                let women = game
+                    .picks
+                    .iter()
+                    .filter(|(team, p)| *team == t && p.division == Division::ALL[1])
+                    .count();
+                assert!((2..=4).contains(&women), "{women} of 6");
+            }
+        }
+    }
+
+    #[test]
     fn the_computer_fills_its_roster() {
         let players: Vec<PoolPlayer> = (0..40)
             .map(|i| PoolPlayer {
@@ -582,6 +650,9 @@ mod tests {
                 name: i.to_string(),
                 division: Division::ALL[i as usize % 2],
                 rating: Some(1000 - i),
+                plays: 1.0,
+                registered: 0,
+                lists: 0,
             })
             .collect();
         let mut chance = Chance(7);

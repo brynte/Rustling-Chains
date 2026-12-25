@@ -26,6 +26,7 @@ mod m20261225_290000_competition_lists;
 mod m20261225_300000_planned_drafts;
 mod m20261225_310000_draft_start_by_owner;
 mod m20261226_100000_league_features;
+mod m20261226_110000_player_starts;
 mod macros;
 
 pub struct Migrator;
@@ -60,6 +61,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_300000_planned_drafts::Migration),
             Box::new(m20261225_310000_draft_start_by_owner::Migration),
             Box::new(m20261226_100000_league_features::Migration),
+            Box::new(m20261226_110000_player_starts::Migration),
         ]
     }
 }

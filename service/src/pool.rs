@@ -11,8 +11,9 @@ use entity::{known_player, known_players_read, player, player_division_in_fantas
 use log::{error, info};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use sea_orm::sea_query::OnConflict;
-use sea_orm::ActiveValue::Set;
-use sea_orm::{ConnectionTrait, DatabaseConnection, EntityTrait, QueryOrder};
+use sea_orm::sea_query::Expr;
+use sea_orm::ActiveValue::{NotSet, Set};
+use sea_orm::{ColumnTrait, ConnectionTrait, DatabaseConnection, EntityTrait, QueryFilter, QueryOrder};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -28,6 +29,15 @@ pub struct PoolPlayer {
     pub name: String,
     pub division: Division,
     pub rating: Option<i32>,
+    /// In the last year's big events
+    pub starts: i32,
+    /// How likely the player is to be in the tournament's coming competitions, from
+    /// 0 to 1
+    pub plays: f32,
+    /// How many of the coming competitions that have a list the player is on
+    pub registered: usize,
+    /// How many of them have a list
+    pub lists: usize,
 }
 
 #[derive(Deserialize)]
@@ -110,6 +120,7 @@ async fn save(db: &DatabaseConnection, players: Vec<Listed>, division: Division)
         division: Set(division.into()),
         rating: Set(p.rating.filter(|r| *r > 0)),
         updated_at: Set(now),
+        starts: NotSet,
     }))
     .on_conflict(
         OnConflict::column(known_player::Column::PdgaNumber)
@@ -169,6 +180,7 @@ async fn update(db: &DatabaseConnection) -> std::result::Result<(), String> {
     // The oldest first, so that the latest rating is the one that stays
     events.sort_unstable();
     let mut count = 0;
+    let mut starts: HashMap<i32, i32> = HashMap::new();
     let mut problem = None;
     for event in events {
         for division in [Division::MPO, Division::FPO] {
@@ -176,6 +188,10 @@ async fn update(db: &DatabaseConnection) -> std::result::Result<(), String> {
             match fetch(event, division).await {
                 Ok(players) => {
                     count += players.len();
+                    let numbers: HashSet<i32> = players.iter().filter_map(|p| p.pdga_number).collect();
+                    for number in numbers {
+                        *starts.entry(number).or_default() += 1;
+                    }
                     save(db, players, division).await.map_err(|e| format!("{e:?}"))?;
                 }
                 // Not all of them have both divisions
@@ -187,6 +203,7 @@ async fn update(db: &DatabaseConnection) -> std::result::Result<(), String> {
     match problem {
         Some(e) if count == 0 => Err(e),
         _ => {
+            save_starts(db, starts).await.map_err(|e| format!("{e:?}"))?;
             let now = known_players_read::ActiveModel {
                 at: Set(Utc::now().fixed_offset()),
             };
@@ -197,6 +214,36 @@ async fn update(db: &DatabaseConnection) -> std::result::Result<(), String> {
                 .map_err(|e| e.to_string())
         }
     }
+}
+
+async fn save_starts(db: &DatabaseConnection, starts: HashMap<i32, i32>) -> Result<()> {
+    let mut by_count: HashMap<i32, Vec<i32>> = HashMap::new();
+    for (player, count) in starts {
+        by_count.entry(count).or_default().push(player);
+    }
+    let txn = begin(db).await?;
+    let set = |count: i32| {
+        known_player::Entity::update_many().col_expr(known_player::Column::Starts, Expr::value(count))
+    };
+    set(0).exec(&txn).await.map_err(db_error)?;
+    for (count, players) in by_count {
+        set(count)
+            .filter(known_player::Column::PdgaNumber.is_in(players))
+            .exec(&txn)
+            .await
+            .map_err(db_error)?;
+    }
+    commit(txn).await
+}
+
+/// How likely someone is to be in a big event that has no list yet: those who
+/// play more than about half of them are counted on.
+fn usually_plays(starts: i32, most: i32) -> f32 {
+    if most == 0 {
+        // Not read yet
+        return 1.0;
+    }
+    (starts as f32 / (most as f32 * 0.6)).clamp(0.05, 1.0)
 }
 
 /// Also those who play in smaller events. Returns how many there were.
@@ -225,16 +272,16 @@ pub async fn add_from_event(db: &DatabaseConnection, event: u32) -> Result<usize
 
 /// Best first.
 pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<PoolPlayer>> {
-    let mut known: HashMap<i32, (Division, Option<i32>)> =
+    let mut known: HashMap<i32, (Division, Option<i32>, i32)> =
         player_division_in_fantasy_tournament::Entity::find()
             .all(db)
             .await
             .map_err(db_error)?
             .into_iter()
-            .map(|p| (p.player_pdga_number, (p.division.into(), None)))
+            .map(|p| (p.player_pdga_number, (p.division.into(), None, 0)))
             .collect();
     for p in known_player::Entity::find().all(db).await.map_err(db_error)? {
-        known.insert(p.pdga_number, (p.division.into(), p.rating));
+        known.insert(p.pdga_number, (p.division.into(), p.rating, p.starts));
     }
     let mut pool: Vec<PoolPlayer> = player::Entity::find()
         .all(db)
@@ -242,15 +289,27 @@ pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<PoolPlayer>> {
         .map_err(db_error)?
         .into_iter()
         .filter_map(|p| {
-            let (division, rating) = known.get(&p.pdga_number)?;
+            let (division, rating, starts) = known.get(&p.pdga_number)?;
             Some(PoolPlayer {
                 pdga_number: p.pdga_number,
                 name: format!("{} {}", p.first_name.trim(), p.last_name.trim()),
                 division: *division,
                 rating: *rating,
+                starts: *starts,
+                plays: 1.0,
+                registered: 0,
+                lists: 0,
             })
         })
         .collect();
+    let most = |d: Division| {
+        let starts = pool.iter().filter(|p| p.division == d).map(|p| p.starts);
+        starts.max().unwrap_or(0)
+    };
+    let (mpo, fpo) = (most(Division::MPO), most(Division::FPO));
+    for p in &mut pool {
+        p.plays = usually_plays(p.starts, if p.division == Division::MPO { mpo } else { fpo });
+    }
     pool.sort_by(|a, b| b.rating.cmp(&a.rating).then_with(|| a.name.cmp(&b.name)));
     Ok(pool)
 }
@@ -281,6 +340,14 @@ mod tests {
         ] {
             assert_eq!(next_tuesday(time(after)), time(next), "{after}");
         }
+    }
+
+    #[test]
+    fn who_usually_plays() {
+        assert_eq!(usually_plays(0, 0), 1.0);
+        assert_eq!(usually_plays(0, 20), 0.05);
+        assert_eq!(usually_plays(6, 20), 0.5);
+        assert_eq!(usually_plays(15, 20), 1.0);
     }
 
     #[test]

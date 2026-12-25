@@ -11,6 +11,8 @@ pub struct Model {
     pub division: Division,
     pub rating: Option<i32>,
     pub updated_at: DateTimeWithTimeZone,
+    /// In the last year's big events
+    pub starts: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

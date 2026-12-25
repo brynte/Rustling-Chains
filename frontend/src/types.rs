@@ -759,12 +759,28 @@ pub struct PoolPlayer {
     pub name: String,
     pub division: Division,
     pub rating: Option<i32>,
+    /// How likely the player is to be in the tournament's coming competitions,
+    /// from 0 to 1.
+    pub plays: f32,
+    /// On how many of the lists of who is registered, for the coming competitions.
+    pub registered: usize,
+    pub lists: usize,
 }
 
 impl PoolPlayer {
     pub fn about(&self) -> String {
         let rating = self.rating.map_or(String::new(), |r| format!(" · Rating {r}"));
-        format!("{}{rating} · #{}", self.division.label(), self.pdga_number)
+        let registered = match (self.registered, self.lists) {
+            (_, 0) => String::new(),
+            (0, 1) => " · Not registered".to_owned(),
+            (1, 1) => " · Registered".to_owned(),
+            (n, of) => format!(" · Registered for {n} of {of}"),
+        };
+        format!(
+            "{}{rating}{registered} · #{}",
+            self.division.label(),
+            self.pdga_number
+        )
     }
 
     /// Whether the name or number has all of the words, given in lower case.
