@@ -97,8 +97,8 @@ impl AdminTournamentPage {
             let editor = &mut self.editor;
             widgets::loaded(ui, &self.details, |ui, details| match self.tab {
                 Tab::Participants => participants(ui, all, t, details, editor),
-                Tab::Picks => picks(ui, all, t, details, editor),
-                Tab::Results => results(ui, all, t, details, editor),
+                Tab::Picks => picks(ui, cx.api, all, t, details, editor),
+                Tab::Results => results(ui, cx.api, all, t, details, editor),
             });
             changed = self.editor.show(ui.ctx(), cx, all);
         });
@@ -160,7 +160,14 @@ fn participants(
     }
 }
 
-fn picks(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetails, editor: &mut Editor) {
+fn picks(
+    ui: &mut Ui,
+    api: &Api,
+    all: &Overview,
+    t: &AdminTournament,
+    d: &TournamentDetails,
+    editor: &mut Editor,
+) {
     let members: Vec<i32> = d.members.iter().map(|m| m.user_id).collect();
     let mut open = |user, division, slot, number, id| {
         editor.open(Dialog::Pick {
@@ -189,7 +196,7 @@ fn picks(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetails
             if p.benched {
                 under += " · Bench";
             }
-            if widgets::row(ui, &p.name, &under, None).clicked() {
+            if widgets::player_row(ui, api, p.pdga_number, &p.name, &under, None).clicked() {
                 open(
                     Some(p.user_id),
                     p.division,
@@ -202,7 +209,14 @@ fn picks(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetails
     }
 }
 
-fn results(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetails, editor: &mut Editor) {
+fn results(
+    ui: &mut Ui,
+    api: &Api,
+    all: &Overview,
+    t: &AdminTournament,
+    d: &TournamentDetails,
+    editor: &mut Editor,
+) {
     if ui.button("Add competition").clicked() {
         editor.open(Dialog::AddCompetition {
             tournament: t.id,
@@ -255,7 +269,7 @@ fn results(ui: &mut Ui, all: &Overview, t: &AdminTournament, d: &TournamentDetai
                 under += " · Set by hand";
             }
             let score = RichText::new(s.score.to_string()).size(18.0).color(theme::ACCENT);
-            if widgets::row(ui, &s.name, &under, Some(score)).clicked() {
+            if widgets::player_row(ui, api, s.pdga_number, &s.name, &under, Some(score)).clicked() {
                 editor.open(Dialog::Score {
                     tournament: t.id,
                     competition: c.id,

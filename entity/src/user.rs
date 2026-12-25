@@ -18,6 +18,10 @@ pub struct Model {
     pub email_roster: bool,
     /// Whether to mail about drafts
     pub email_draft: bool,
+    pub email_deals: bool,
+    pub email_report: bool,
+    /// In the address of the calendar that the user subscribes to
+    pub calendar_token: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

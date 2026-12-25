@@ -4,6 +4,7 @@
 use crate::api::{Api, Load, Submit};
 use crate::draft_plan;
 use crate::draft_setup::Setup;
+use crate::portrait::portrait;
 use crate::route::Route;
 use crate::status::countdown;
 use crate::theme;
@@ -152,6 +153,9 @@ impl DraftPage {
             if let Some(t) = self.tournament.ok() {
                 widgets::muted(ui, &t.name);
             }
+            if ui.link("Practice against the computer").clicked() {
+                *cx.go = Some(Route::Practice(self.id));
+            }
         });
         let control = self.tournament.ok().is_some_and(|t| cx.controls(t.owner_id));
         let running = match self.page.get() {
@@ -296,7 +300,7 @@ impl DraftPage {
         if d.status == DraftStatus::Done {
             self.teams(ui, cx, d);
             widgets::section(ui, "All picks");
-            picks(ui, d);
+            picks(ui, cx.api, d);
             return;
         }
         self.lists(ui, cx, Some(d));
@@ -345,6 +349,7 @@ impl DraftPage {
                     );
                 }
                 if let Some(lot) = &d.lot {
+                    portrait(ui, cx.api, lot.pdga_number, 56.0);
                     ui.label(
                         white(format!(
                             "{}{} · Highest bid {} by {}",
@@ -520,7 +525,7 @@ impl DraftPage {
             (Tab::Players, _) => self.player_list(ui, cx, d),
             (Tab::Wishes, _) => self.wish_list(ui, cx, d),
             (Tab::Teams, Some(d)) => self.teams(ui, cx, d),
-            (Tab::Picks, Some(d)) => picks(ui, d),
+            (Tab::Picks, Some(d)) => picks(ui, cx.api, d),
             _ => {}
         }
     }
@@ -611,7 +616,7 @@ impl DraftPage {
         }
         for p in hits.iter().take(LISTED) {
             let wished = self.wishes.contains(&p.pdga_number);
-            player_row(ui, p, |ui| {
+            player_row(ui, cx.api, p, |ui| {
                 if self.may_choose(cx, d, p.pdga_number, p.division) {
                     let text = if d.is_some_and(Draft::is_auction) {
                         "Put up"
@@ -672,7 +677,7 @@ impl DraftPage {
                 .and_then(|all| all.iter().find(|p| p.pdga_number == number));
             let Some(p) = known.cloned() else { continue };
             let gone = d.is_some_and(|d| d.is_gone(number, p.division));
-            player_row_with(ui, &p, gone, |ui| {
+            player_row_with(ui, cx.api, &p, gone, |ui| {
                 if ui.button("✖").on_hover_text("Remove").clicked() {
                     remove = Some(i);
                 }
@@ -742,10 +747,11 @@ impl DraftPage {
                             .filter(|p| p.user_id == t.user_id && p.roster == roster)
                         {
                             let price = p.price.map_or(String::new(), |p| format!(" · {p}"));
-                            ui.label(
-                                RichText::new(format!("{} · {}{price}", p.division.label(), p.player))
-                                    .size(14.0),
-                            );
+                            ui.horizontal(|ui| {
+                                portrait(ui, cx.api, p.pdga_number, 26.0);
+                                let text = format!("{} · {}{price}", p.division.label(), p.player);
+                                ui.add(egui::Label::new(RichText::new(text).size(14.0)).truncate());
+                            });
                         }
                     }
                 });
@@ -803,8 +809,13 @@ impl DraftPage {
                 let error = &self.submit.error;
                 let title = if auction { "Put up player" } else { "Pick player" };
                 let ((send, no), close) = widgets::dialog(ctx, title, |ui| {
-                    ui.label(RichText::new(&player.name).strong().size(18.0));
-                    widgets::muted(ui, &player.about());
+                    ui.horizontal(|ui| {
+                        portrait(ui, cx.api, player.pdga_number, 56.0);
+                        ui.vertical(|ui| {
+                            ui.label(RichText::new(&player.name).strong().size(18.0));
+                            widgets::muted(ui, &player.about());
+                        });
+                    });
                     if d.rosters.len() > 1 {
                         ui.add_space(4.0);
                         ui.label("To which roster?");
@@ -843,7 +854,7 @@ impl DraftPage {
 }
 
 /// The latest first.
-fn picks(ui: &mut Ui, d: &Draft) {
+fn picks(ui: &mut Ui, api: &Api, d: &Draft) {
     if d.picks.is_empty() {
         widgets::muted(ui, "No picks yet.");
     }
@@ -861,6 +872,7 @@ fn picks(ui: &mut Ui, d: &Draft) {
         };
         ui.horizontal(|ui| {
             ui.label(RichText::new(number).color(theme::MUTED).monospace());
+            portrait(ui, api, p.pdga_number, 28.0);
             ui.add(
                 egui::Label::new(format!(
                     "{}: {} ({}){to}{price}",
@@ -874,11 +886,11 @@ fn picks(ui: &mut Ui, d: &Draft) {
     }
 }
 
-fn player_row(ui: &mut Ui, p: &PoolPlayer, buttons: impl FnOnce(&mut Ui)) {
-    player_row_with(ui, p, false, buttons);
+fn player_row(ui: &mut Ui, api: &Api, p: &PoolPlayer, buttons: impl FnOnce(&mut Ui)) {
+    player_row_with(ui, api, p, false, buttons);
 }
 
-fn player_row_with(ui: &mut Ui, p: &PoolPlayer, taken: bool, buttons: impl FnOnce(&mut Ui)) {
+fn player_row_with(ui: &mut Ui, api: &Api, p: &PoolPlayer, taken: bool, buttons: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(theme::CARD)
         .corner_radius(8)
@@ -886,6 +898,7 @@ fn player_row_with(ui: &mut Ui, p: &PoolPlayer, taken: bool, buttons: impl FnOnc
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
+                portrait(ui, api, p.pdga_number, 40.0);
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.push_id(p.pdga_number, buttons);
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {

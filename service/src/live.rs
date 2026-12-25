@@ -50,6 +50,7 @@ struct LatestChange {
     at: DateTime<FixedOffset>,
     competition_id: i32,
     user_id: i32,
+    pdga_number: i32,
     player: String,
     before: i32,
     after: i32,
@@ -186,6 +187,7 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Live,
                 at: c.at,
                 competition_id: c.competition_id,
                 user_id: c.user_id,
+                pdga_number: c.pdga_number,
                 player: names
                     .get(&c.pdga_number)
                     .cloned()

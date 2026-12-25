@@ -1,6 +1,7 @@
 //! The trading window with its countdown, and the warning about empty slots.
 
 use crate::draft_plan;
+use crate::league::names;
 use crate::theme;
 use crate::types::{DraftNow, ExchangeWindow, Missing, TournamentStatus};
 use chrono::{DateTime, Local, Utc};
@@ -87,6 +88,17 @@ fn describe(status: &TournamentStatus) -> Panel {
                 "{} is being played. The windows open again when it is over.",
                 status.running.as_deref().unwrap_or("A competition")
             ),
+        },
+        ExchangeWindow::Bids { decided_next } => Panel {
+            color: theme::INFO,
+            title: if decided_next.is_some() {
+                "The bids are decided in"
+            } else {
+                "The bids wait until the competition is over"
+            }
+            .into(),
+            until: *decided_next,
+            text: "Free players are won by secret bids. There are no trading windows.".into(),
         },
         ExchangeWindow::NotScheduled => Panel {
             color: theme::INFO,
@@ -187,6 +199,9 @@ pub fn warning(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>, butto
         (ExchangeWindow::Closed, _) => {
             format!("You have {slots}. You can fill them when the competition is over.")
         }
+        (ExchangeWindow::Bids { .. }, _) => {
+            format!("You have {slots}. You can win free players by bids. Empty slots give no points.")
+        }
         (ExchangeWindow::NotScheduled, _) if status.opens_after_draft => {
             format!("You have {slots}. You can fill them in a draft.")
         }
@@ -214,6 +229,41 @@ pub fn warning(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>, butto
                     .clicked()
         })
         .inner
+}
+
+/// Warns about players who are not registered for the next competition.
+pub fn absent(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) {
+    let Some(next) = status.next.as_ref().filter(|_| !status.not_playing.is_empty()) else {
+        return;
+    };
+    let place = name.map_or(String::new(), |n| format!(" in {n}"));
+    let (who, are) = (
+        names(&status.not_playing),
+        if status.not_playing.len() == 1 {
+            "is"
+        } else {
+            "are"
+        },
+    );
+    egui::Frame::new()
+        .stroke(egui::Stroke::new(2.0, theme::WARN))
+        .fill(theme::CARD)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.label(
+                RichText::new(format!("⚠ Not everyone in your roster{place} plays next"))
+                    .strong()
+                    .size(16.0)
+                    .color(theme::ERROR_TEXT),
+            );
+            ui.label(format!(
+                "{who} {are} not registered for {} on {}. Those who do not play give no points.",
+                next.name,
+                next.start_date.format("%A %-d %B")
+            ));
+        });
 }
 
 fn draft_title(draft: &DraftNow) -> &'static str {
@@ -277,6 +327,9 @@ pub fn summary(status: &TournamentStatus) -> String {
             )
         }
         ExchangeWindow::Closed => "Trading closed".to_owned(),
+        ExchangeWindow::Bids { decided_next } => decided_next.map_or("Bids wait".to_owned(), |at| {
+            format!("Bids decided in {}", countdown(seconds_to(at)))
+        }),
         ExchangeWindow::NotScheduled => "No trading window yet".to_owned(),
     };
     if !status.missing.is_empty() {
@@ -334,6 +387,8 @@ mod tests {
                     division: Some(Division::Fpo),
                     empty: 1,
                 }],
+                not_playing: Vec::new(),
+                rules: Default::default(),
             }
         };
         assert!(describe(&status(48)).color == theme::GOOD);

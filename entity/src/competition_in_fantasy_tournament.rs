@@ -9,6 +9,8 @@ pub struct Model {
     pub id: i32,
     pub competition_id: i32,
     pub fantasy_tournament_id: i32,
+    /// Set when its season is over; it no longer counts in the standings
+    pub season_id: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

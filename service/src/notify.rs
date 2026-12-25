@@ -8,7 +8,7 @@ use crate::error::GenericError;
 use crate::exchange_windows::see_which_users_can_exchange;
 use crate::get_competitions_in_fantasy_tournament;
 use crate::mail::{env, Mailer};
-use crate::status::{full_name, members, missing, next_of, Missing, NextCompetition};
+use crate::status::{full_name, members, missing, next_of, not_playing, Missing, NextCompetition};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
 use entity::{fantasy_tournament, notification, user};
@@ -98,16 +98,20 @@ async fn look(db: &DatabaseConnection) -> Result<()> {
         if let Err(e) = look_at(db, t).await {
             error!("Unable to look for notifications in tournament {}: {e:?}", t.id);
         }
+        if let Err(e) = crate::bids::look_at(db, t).await {
+            error!("Unable to decide the bids in tournament {}: {e:?}", t.id);
+        }
     }
     Ok(())
 }
 
 async fn look_at(db: &DatabaseConnection, t: &fantasy_tournament::Model) -> Result<()> {
+    let competitions = get_competitions_in_fantasy_tournament(db, t.id, false).await?;
+    crate::report::look_at(db, t, &competitions).await?;
     // The draft fills the rosters, and nobody can trade beside it
     if crate::draft::require_none(db, t.id).await.is_err() {
         return Ok(());
     }
-    let competitions = get_competitions_in_fantasy_tournament(db, t.id).await?;
     if competitions.is_empty() {
         return Ok(());
     }
@@ -124,7 +128,7 @@ async fn look_at(db: &DatabaseConnection, t: &fantasy_tournament::Model) -> Resu
                 key: format!("closed:{}:{}", t.id, running.id),
                 title: format!("Trading is closed in {name}"),
                 body: format!(
-                    "{} has started. The windows open again when it is over.",
+                    "{} has started. The rosters are locked until it is over.",
                     running.name.trim()
                 ),
             };
@@ -142,39 +146,70 @@ async fn look_at(db: &DatabaseConnection, t: &fantasy_tournament::Model) -> Resu
         t.id,
         after.map_or_else(|| "first".to_owned(), |e| e.timestamp().to_string())
     );
-    for participant in see_which_users_can_exchange(db, t).await? {
-        let id = participant.user.id;
+    let bids = crate::rules::of(t).bids.is_some();
+    let who = if bids {
+        members
+    } else {
+        let open = see_which_users_can_exchange(db, t).await?;
+        open.into_iter().map(|u| u.user.id).collect()
+    };
+    for id in who {
         let Some(user) = user::Entity::find_by_id(id).one(db).await.map_err(db_error)? else {
             continue;
         };
         let missing = missing(db, t, id).await?;
-        let opened = notification::Entity::find()
-            .filter(notification::Column::UserId.eq(id))
-            .filter(notification::Column::Key.eq(&open_key))
-            .one(db)
-            .await
-            .map_err(db_error)?;
-        let Some(opened) = opened else {
-            let news = News {
-                key: open_key.clone(),
-                title: format!("Your trading window is open in {name}"),
-                body: open_body(next.as_ref(), &missing),
+        let mut told_at = None;
+        if !bids {
+            let opened = notification::Entity::find()
+                .filter(notification::Column::UserId.eq(id))
+                .filter(notification::Column::Key.eq(&open_key))
+                .one(db)
+                .await
+                .map_err(db_error)?;
+            let Some(opened) = opened else {
+                let news = News {
+                    key: open_key.clone(),
+                    title: format!("Your trading window is open in {name}"),
+                    body: open_body(next.as_ref(), &missing),
+                };
+                tell(db, id, t.id, news, user.email_window).await?;
+                continue;
             };
-            tell(db, id, t.id, news, user.email_window).await?;
-            continue;
-        };
-        let Some(next) = next.as_ref().filter(|_| !missing.is_empty()) else {
+            told_at = Some(opened.created_at.with_timezone(&Utc));
+        }
+        let Some(next) = next.as_ref() else {
             continue;
         };
         let Some(reminder) = Reminder::due(next.starts_at - now) else {
             continue;
         };
-        if now - opened.created_at.with_timezone(&Utc) < reminder.wait() {
+        let last = match reminder {
+            Reminder::Soon => false,
+            Reminder::Last => true,
+        };
+        let kind = if last { "last" } else { "soon" };
+        let absent = not_playing(db, t.id, id).await?;
+        if !absent.is_empty() {
+            let names: Vec<String> = absent.into_iter().map(|p| p.name).collect();
+            let news = News {
+                key: format!("absent:{}:{}:{}:{kind}", t.id, next.start_date, next.name),
+                title: format!("Some of your players in {name} are not registered"),
+                body: format!(
+                    "Not on PDGA's list for {}, which starts on {}: {}.",
+                    next.name,
+                    date(next),
+                    names.join(", ")
+                ),
+            };
+            tell(db, id, t.id, news, user.email_roster).await?;
+        }
+        if missing.is_empty() || told_at.is_some_and(|at| now - at < reminder.wait()) {
             continue;
         }
-        let (kind, title) = match reminder {
-            Reminder::Soon => ("soon", format!("Your roster in {name} is not full")),
-            Reminder::Last => ("last", format!("Last chance: your roster in {name} is not full")),
+        let title = if last {
+            format!("Last chance: your roster in {name} is not full")
+        } else {
+            format!("Your roster in {name} is not full")
         };
         let news = News {
             key: format!("roster:{}:{}:{}:{kind}", t.id, next.start_date, next.name),
@@ -189,6 +224,19 @@ async fn look_at(db: &DatabaseConnection, t: &fantasy_tournament::Model) -> Resu
         tell(db, id, t.id, news, user.email_roster).await?;
     }
     Ok(())
+}
+
+/// The page that a notification is about, within the tournament.
+fn page_of(key: &str, user: i32) -> String {
+    let mut parts = key.split(':');
+    match parts.next().unwrap_or_default() {
+        "draft" | "turn" | "outbid" => "draft".to_owned(),
+        "bids" => "bids".to_owned(),
+        "trade" => "trades".to_owned(),
+        "notice" => String::new(),
+        "report" => format!("report/{}", parts.nth(1).unwrap_or_default()),
+        _ => format!("user/{user}/picks"),
+    }
 }
 
 fn date(next: &NextCompetition) -> String {
@@ -314,14 +362,7 @@ fn mail_text(name: &str, news: &[notification::Model]) -> (String, String) {
             n.title,
             n.body,
             n.fantasy_tournament_id,
-            if ["draft:", "turn:", "outbid:"]
-                .iter()
-                .any(|k| n.key.starts_with(k))
-            {
-                "draft".to_owned()
-            } else {
-                format!("user/{}/picks", n.user_id)
-            }
+            page_of(&n.key, n.user_id)
         );
     }
     text += &format!("You choose which mails you get under Account:\n{site}/#/account\n");
@@ -332,6 +373,8 @@ fn mail_text(name: &str, news: &[notification::Model]) -> (String, String) {
 pub struct Notification {
     id: i32,
     tournament_id: i32,
+    /// What it is about, within the tournament's address
+    page: String,
     title: String,
     body: String,
     created_at: DateTime<FixedOffset>,
@@ -362,6 +405,7 @@ pub async fn inbox(db: &DatabaseConnection, user_id: i32) -> Result<Inbox> {
         .into_iter()
         .map(|n| Notification {
             id: n.id,
+            page: page_of(&n.key, n.user_id),
             tournament_id: n.fantasy_tournament_id,
             title: n.title,
             body: n.body,
@@ -390,6 +434,16 @@ pub struct MailSettings {
     window: bool,
     roster: bool,
     draft: bool,
+    /// Bids and trades
+    #[serde(default = "yes")]
+    deals: bool,
+    /// After each competition
+    #[serde(default = "yes")]
+    report: bool,
+}
+
+fn yes() -> bool {
+    true
 }
 
 impl MailSettings {
@@ -398,6 +452,8 @@ impl MailSettings {
             window: user.email_window,
             roster: user.email_roster,
             draft: user.email_draft,
+            deals: user.email_deals,
+            report: user.email_report,
         }
     }
 }
@@ -411,6 +467,8 @@ pub async fn set_mail_settings(
     user.email_window = Set(new.window);
     user.email_roster = Set(new.roster);
     user.email_draft = Set(new.draft);
+    user.email_deals = Set(new.deals);
+    user.email_report = Set(new.report);
     user.update(db).await.map_err(db_error)?;
     Ok(())
 }
@@ -426,6 +484,13 @@ mod tests {
         assert!(Reminder::due(Duration::hours(3)) == Some(Reminder::Last));
         // The day has begun but not the play
         assert!(Reminder::due(Duration::hours(-5)) == Some(Reminder::Last));
+    }
+
+    #[test]
+    fn leads_to_pages() {
+        assert_eq!(page_of("report:4:109368", 7), "report/109368");
+        assert_eq!(page_of("draft:4", 7), "draft");
+        assert_eq!(page_of("open:4:first", 7), "user/7/picks");
     }
 
     #[test]

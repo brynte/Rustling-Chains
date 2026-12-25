@@ -2,11 +2,14 @@
 //! and the slots that are still empty.
 
 use crate::admin::db_error;
+use crate::deals::{named, player_names, Named};
 use crate::draft::DraftNow;
 use crate::draft_plan::DraftSoon;
 use crate::dto::{Division, ExchangeWindowStatus};
 use crate::error::GenericError;
 use crate::get_competitions_in_fantasy_tournament;
+use crate::registration;
+use crate::rules::{self, Rules};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use entity::sea_orm_active_enums::{CompetitionStatus, FantasyTournamentInvitationStatus};
 use entity::{
@@ -54,6 +57,10 @@ pub struct TournamentStatus {
     next: Option<NextCompetition>,
     /// The divisions with empty slots
     missing: Vec<Missing>,
+    /// Those in the roster who are not registered for the next competition, when
+    /// PDGA tells who is
+    not_playing: Vec<Named>,
+    rules: Rules,
 }
 
 /// The next one from today on. A competition that never started does not count.
@@ -120,6 +127,28 @@ pub(crate) async fn missing(
         .collect())
 }
 
+pub(crate) async fn not_playing(
+    db: &impl ConnectionTrait,
+    tournament_id: i32,
+    user_id: i32,
+) -> Result<Vec<Named>> {
+    let Some(next) = registration::for_next(db, tournament_id)
+        .await?
+        .filter(|n| n.known)
+    else {
+        return Ok(Vec::new());
+    };
+    let mut absent: Vec<i32> = crate::deals::picks_of(db, tournament_id, user_id)
+        .await?
+        .into_iter()
+        .map(|p| p.player)
+        .filter(|p| !next.players.contains(p))
+        .collect();
+    absent.sort_unstable();
+    let names = player_names(db, absent.iter().copied()).await?;
+    Ok(absent.into_iter().map(|p| named(&names, p)).collect())
+}
+
 pub(crate) async fn members(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Vec<i32>> {
     Ok(user_in_fantasy_tournament::Entity::find()
         .filter(user_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
@@ -145,7 +174,7 @@ pub async fn of_tournament(
         .await
         .map_err(db_error)?
         .ok_or(GenericError::NotFound("No such tournament"))?;
-    let competitions = get_competitions_in_fantasy_tournament(db, tournament_id).await?;
+    let competitions = get_competitions_in_fantasy_tournament(db, tournament_id, false).await?;
     let member = members(db, tournament_id).await?.contains(&user_id);
     Ok(TournamentStatus {
         member,
@@ -164,6 +193,12 @@ pub async fn of_tournament(
         } else {
             Vec::new()
         },
+        not_playing: if member {
+            not_playing(db, tournament_id, user_id).await?
+        } else {
+            Vec::new()
+        },
+        rules: rules::of(&tournament),
         tournament_id,
         parent_id: tournament.parent_id,
         shared_slots: tournament.shared_slots,

@@ -27,7 +27,7 @@ pub async fn any_competitions_running(
     db: &impl ConnectionTrait,
     tournament_id: i32,
 ) -> Result<bool, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament_id).await?;
+    let comps = get_competitions_in_fantasy_tournament(db, tournament_id, false).await?;
     Ok(comps.iter().any(|c| c.status == CompetitionStatus::Running))
 }
 
@@ -35,6 +35,10 @@ pub async fn see_which_users_can_exchange(
     db: &impl ConnectionTrait,
     tournament: &entity::fantasy_tournament::Model,
 ) -> Result<Vec<crate::dto::UserWithScore>, GenericError> {
+    if crate::rules::of(tournament).bids.is_some() {
+        // Nobody: free players are won by bids
+        return Ok(Vec::new());
+    }
     let first_exchange_window = get_first_exchange_window_time(db, tournament).await?;
 
     let now = chrono::Utc::now();
@@ -70,7 +74,7 @@ pub(crate) async fn waits_for_first_competition(
     db: &impl ConnectionTrait,
     tournament_id: i32,
 ) -> Result<bool, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament_id).await?;
+    let comps = get_competitions_in_fantasy_tournament(db, tournament_id, false).await?;
     Ok(!comps
         .iter()
         .any(|c| c.status == CompetitionStatus::Running || c.ended_at.is_some()))
@@ -78,6 +82,10 @@ pub(crate) async fn waits_for_first_competition(
 
 pub async fn has_exchange_begun(db: &impl ConnectionTrait, tournament_id: i32) -> Result<bool, GenericError> {
     if let Some(tournament) = get_fantasy_tournament_model(db, tournament_id).await? {
+        if crate::rules::of(&tournament).bids.is_some() {
+            // Those one has can always change places, except during competitions
+            return Ok(!any_competitions_running(db, tournament_id).await?);
+        }
         let first_exchange_window = get_first_exchange_window_time(db, &tournament).await?;
         error!("{:#?}", &first_exchange_window);
         Ok(first_exchange_window
@@ -92,7 +100,7 @@ async fn get_first_exchange_window_time(
     db: &impl ConnectionTrait,
     tournament: &entity::fantasy_tournament::Model,
 ) -> Result<Option<DateTime<FixedOffset>>, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament.id).await?;
+    let comps = get_competitions_in_fantasy_tournament(db, tournament.id, false).await?;
 
     if comps.iter().any(|c| c.status == CompetitionStatus::Running) {
         Ok(None)
@@ -142,7 +150,7 @@ async fn next_competition_beginning(
     db: &impl ConnectionTrait,
     tournament: &entity::fantasy_tournament::Model,
 ) -> Result<Option<DateTime<FixedOffset>>, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament.id).await?;
+    let comps = get_competitions_in_fantasy_tournament(db, tournament.id, false).await?;
     let next_competition = comps
         .iter()
         .filter(|comp| comp.status == CompetitionStatus::NotStarted)

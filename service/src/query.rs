@@ -236,6 +236,15 @@ pub async fn get_user_participants_in_tournament(
         .all(db)
         .await
         .map_err(|_| GenericError::UnknownError("Unable to recieve users from database"))?;
+    let over: Vec<i32> = CompetitionInFantasyTournament::find()
+        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(competition_in_fantasy_tournament::Column::SeasonId.is_not_null())
+        .all(db)
+        .await
+        .map_err(|_| GenericError::UnknownError("Unable to recieve competitions from database"))?
+        .into_iter()
+        .map(|c| c.competition_id)
+        .collect();
     let mut out_things = Vec::new();
     for participant in participants {
         if let Some(participant) = participant
@@ -254,6 +263,7 @@ pub async fn get_user_participants_in_tournament(
                 .await
                 .map_err(|_| GenericError::UnknownError("Unable to recieve user scores from database"))?
                 .iter()
+                .filter(|score| !over.contains(&score.competition_id))
                 .map(|score| score.score)
                 .sum::<i32>();
             let user = dto::UserWithScore {
@@ -564,12 +574,19 @@ pub async fn get_rounds_in_competition(
         .map_err(|_| GenericError::UnknownError("Unknown error while trying to find round"))
 }
 
+/// Those of this season, and with `past` also the ones of seasons that are over.
 pub async fn get_competitions_in_fantasy_tournament(
     db: &impl ConnectionTrait,
     fantasy_tournament_id: i32,
+    past: bool,
 ) -> Result<Vec<competition::Model>, GenericError> {
-    let competitions = CompetitionInFantasyTournament::find()
-        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(fantasy_tournament_id))
+    let mut competitions = CompetitionInFantasyTournament::find()
+        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(fantasy_tournament_id));
+    if !past {
+        competitions =
+            competitions.filter(competition_in_fantasy_tournament::Column::SeasonId.is_null());
+    }
+    let competitions = competitions
         .all(db)
         .await
         .expect("good query");

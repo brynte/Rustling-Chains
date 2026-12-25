@@ -2,6 +2,10 @@
 //! the user's own can be changed.
 
 use crate::api::{Api, Load, Submit};
+use crate::league::Registered;
+use crate::lineup::LineupPanel;
+use crate::portrait::portrait;
+use crate::route::Route;
 use crate::status;
 use crate::theme;
 use crate::tournament::status_path;
@@ -24,6 +28,9 @@ pub struct PicksPage {
     saved: Vec<Pick>,
     save: Submit,
     add: Option<(String, Submit)>,
+    /// Only on the user's own page.
+    lineup: Option<LineupPanel>,
+    registered: Load<Option<Registered>>,
 }
 
 impl PicksPage {
@@ -47,6 +54,8 @@ impl PicksPage {
             saved: Vec::new(),
             save: Submit::default(),
             add: None,
+            lineup: (user == cx.me).then(|| LineupPanel::new(cx, tournament)),
+            registered: Load::new(cx.api.get(&format!("{base}/registered"))),
         }
     }
 
@@ -87,6 +96,7 @@ impl PicksPage {
         self.max_picks.poll(cx.api);
         self.status.poll(cx.api);
         self.divisions.poll(cx.api);
+        self.registered.poll(cx.api);
         if self.picks.is_none() && self.status.get().is_some() {
             let first = self
                 .divisions
@@ -111,6 +121,10 @@ impl PicksPage {
         }
         if self.save.poll(cx.api) {
             cx.toasts.add(ui.ctx(), "Picks saved");
+            self.status.reload(cx.api.get(&status_path(self.tournament)));
+            if let Some(lineup) = &mut self.lineup {
+                lineup.reload(cx);
+            }
             self.fetch(cx, self.division);
         }
 
@@ -129,11 +143,19 @@ impl PicksPage {
         if self.user == cx.me {
             if let Some(status) = self.status.ok().filter(|s| s.member) {
                 if let Some(id) = status::draft(ui, status, None) {
-                    *cx.go = Some(crate::route::Route::Draft(id));
+                    *cx.go = Some(Route::Draft(id));
                 }
                 status::warning(ui, status, None, false);
+                status::absent(ui, status, None);
+                let bids = status.rules.bids.is_some();
                 if status::panel(ui, status) {
                     self.status.reload(cx.api.get(&status_path(self.tournament)));
+                }
+                if bids && ui.button("Bid for free players").clicked() {
+                    *cx.go = Some(Route::Bids(self.tournament));
+                }
+                if let Some(lineup) = &mut self.lineup {
+                    lineup.show(ui, cx);
                 }
             }
         }
@@ -183,7 +205,11 @@ impl PicksPage {
             && !self.save.busy()
             && matches!(
                 window,
-                Some(ExchangeWindow::AllowedToExchange | ExchangeWindow::AllowedToReorder { .. })
+                Some(
+                    ExchangeWindow::AllowedToExchange
+                        | ExchangeWindow::AllowedToReorder { .. }
+                        | ExchangeWindow::Bids { .. }
+                )
             );
         let can_trade = window == Some(&ExchangeWindow::AllowedToExchange);
         self.list(ui, cx, own, editable, can_trade);
@@ -193,10 +219,12 @@ impl PicksPage {
         self.add_dialog(ui.ctx(), cx);
     }
 
-    fn list(&mut self, ui: &mut Ui, cx: &Cx, own: bool, editable: bool, can_trade: bool) {
+    fn list(&mut self, ui: &mut Ui, cx: &mut Cx, own: bool, editable: bool, can_trade: bool) {
         let count = self.draft.len();
         let all = self.division.is_none();
         let mut swap = None;
+        let captain = self.lineup.as_ref().and_then(|l| l.captain());
+        let registered = self.registered.ok().and_then(|r| r.as_ref());
         for (i, (pick, text)) in self.draft.iter_mut().enumerate() {
             egui::Frame::new()
                 .fill(theme::CARD)
@@ -205,7 +233,7 @@ impl PicksPage {
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
                     ui.horizontal(|ui| {
-                        portrait(ui, cx, pick);
+                        portrait(ui, cx.api, pick.pdga_number, 44.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if own {
                                 let down = ui.add_enabled(editable && i + 1 < count, egui::Button::new("⏷"));
@@ -230,7 +258,20 @@ impl PicksPage {
                                     Some(name) => name,
                                     None => "Unknown player",
                                 };
-                                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                                let name = egui::Label::new(RichText::new(name).strong())
+                                    .truncate()
+                                    .sense(egui::Sense::click());
+                                if ui
+                                    .add(name)
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text("About the player")
+                                    .clicked()
+                                {
+                                    *cx.go = Some(Route::Player {
+                                        tournament: self.tournament,
+                                        player: pick.pdga_number,
+                                    });
+                                }
                                 let mut under = format!("Slot {}", pick.slot);
                                 if let Some(d) = pick.division.filter(|_| all && same) {
                                     under += &format!(" · {}", d.label());
@@ -240,6 +281,12 @@ impl PicksPage {
                                 }
                                 if pick.benched {
                                     under += " · Bench";
+                                }
+                                if same && captain == Some(pick.pdga_number) {
+                                    under += " · Captain";
+                                }
+                                if let Some(r) = registered.filter(|_| same) {
+                                    under += r.mark(pick.pdga_number);
                                 }
                                 ui.add(
                                     egui::Label::new(RichText::new(under).small().color(theme::MUTED))
@@ -397,32 +444,6 @@ fn has_duplicates(numbers: &[i32]) -> bool {
 /// The lowest slot without a pick.
 fn free_slot(picks: &[Pick]) -> i32 {
     (1..).find(|s| picks.iter().all(|p| p.slot != *s)).unwrap_or(1)
-}
-
-/// The player's picture from PDGA, or the slot number when there is none.
-fn portrait(ui: &mut Ui, cx: &Cx, pick: &Pick) {
-    let size = egui::vec2(44.0, 44.0);
-    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
-    let image = egui::Image::new(cx.api.url(&format!("/player/{}/image", pick.pdga_number)))
-        .corner_radius(22)
-        .show_loading_spinner(false);
-    let ready = matches!(
-        image.load_for_size(ui.ctx(), size),
-        Ok(egui::load::TexturePoll::Ready { .. })
-    );
-    if ready {
-        image.paint_at(ui, rect);
-    } else {
-        ui.painter()
-            .circle_filled(rect.center(), 22.0, egui::Color32::from_rgb(64, 54, 42));
-        ui.painter().text(
-            rect.center(),
-            egui::Align2::CENTER_CENTER,
-            pick.slot,
-            egui::FontId::proportional(18.0),
-            theme::MUTED,
-        );
-    }
 }
 
 #[cfg(test)]

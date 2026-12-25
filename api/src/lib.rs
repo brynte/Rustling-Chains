@@ -19,6 +19,7 @@ use authenticate::*;
 use competition_list::*;
 use draft::*;
 use invitation::*;
+use league::*;
 use live::*;
 use mutation::*;
 use notifications::*;
@@ -26,6 +27,7 @@ use parts::*;
 use placeholder::*;
 use query::*;
 use roster::*;
+use rules::*;
 use scoring::*;
 use service::*;
 use settings::*;
@@ -36,6 +38,7 @@ pub mod authenticate;
 pub mod competition_list;
 pub mod draft;
 pub mod invitation;
+pub mod league;
 pub mod live;
 pub mod mutation;
 pub mod notifications;
@@ -43,6 +46,7 @@ pub mod parts;
 pub mod placeholder;
 pub mod query;
 pub mod roster;
+pub mod rules;
 pub mod scoring;
 pub mod settings;
 pub mod utils;
@@ -140,6 +144,33 @@ pub fn routes() -> Vec<Route> {
         save_roster,
         get_scoring,
         set_scoring,
+        get_season,
+        set_season,
+        end_season,
+        get_history,
+        get_report,
+        get_registered,
+        get_bids,
+        place_bid,
+        withdraw_bid,
+        get_offers,
+        offer_trade,
+        answer_trade,
+        withdraw_trade,
+        get_board,
+        set_notice,
+        get_chat,
+        write_chat,
+        remove_chat,
+        get_profile,
+        my_calendar,
+        new_calendar,
+        calendar_feed,
+        get_rules,
+        set_rules,
+        get_lineup,
+        set_lineup,
+        get_lineups,
         connect_placeholder,
         remove_placeholder,
         get_upcoming_events,

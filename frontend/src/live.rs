@@ -1,6 +1,7 @@
 //! Scores that change by themselves while a competition is on.
 
 use crate::api::{Api, Load};
+use crate::portrait::portrait;
 use crate::theme;
 use crate::types::{Live, RecentChange, User};
 use crate::widgets;
@@ -96,7 +97,7 @@ pub fn panel(ui: &mut Ui, live: &Live) -> Option<i32> {
 }
 
 /// The latest changes one by one, of one competition or all that are on.
-pub fn latest(ui: &mut Ui, live: &Live, competition: Option<i32>, users: &[&User]) {
+pub fn latest(ui: &mut Ui, api: &Api, live: &Live, competition: Option<i32>, users: &[&User]) {
     let mut list = live
         .latest
         .iter()
@@ -115,6 +116,7 @@ pub fn latest(ui: &mut Ui, live: &Live, competition: Option<i32>, users: &[&User
         ui.horizontal_wrapped(|ui| {
             widgets::muted(ui, &c.at.with_timezone(&Local).format("%H:%M").to_string());
             ui.label(signed(c.after - c.before));
+            portrait(ui, api, c.pdga_number, 28.0);
             ui.label(&c.player);
             widgets::muted(ui, &format!("from {} to {} · {who}", c.before, c.after));
         });
@@ -134,7 +136,7 @@ mod tests {
                       {"competition_id":6,"user_id":1,"pdga_number":10,"change":2},
                       {"competition_id":5,"user_id":2,"pdga_number":12,"change":3}],
             "latest":[{"at":"2027-04-09T15:04:00+00:00","competition_id":5,"user_id":1,
-                       "player":"A B","before":40,"after":55}]}"#,
+                       "pdga_number":10,"player":"A B","before":40,"after":55}]}"#,
         )
         .unwrap();
         assert_eq!(sum(&live, |c| c.user_id == 1), 13);

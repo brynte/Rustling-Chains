@@ -17,6 +17,23 @@ pub enum Route {
         tournament: i32,
         competition: i32,
     },
+    /// Captains, jokers, bids and trades.
+    Rules(i32),
+    Season(i32),
+    Bids(i32),
+    Trades(i32),
+    Chat(i32),
+    /// A draft against the computer.
+    Practice(i32),
+    Report {
+        tournament: i32,
+        competition: i32,
+    },
+    /// A disc golfer.
+    Player {
+        tournament: i32,
+        player: i32,
+    },
     Account,
     Notifications,
     Admin,
@@ -45,6 +62,21 @@ impl Route {
             ["tournament", t] => id(t).map(Self::Tournament),
             ["tournament", t, "draft"] => id(t).map(Self::Draft),
             ["tournament", t, "points"] => id(t).map(Self::Points),
+            ["tournament", t, "rules"] => id(t).map(Self::Rules),
+            ["tournament", t, "season"] => id(t).map(Self::Season),
+            ["tournament", t, "bids"] => id(t).map(Self::Bids),
+            ["tournament", t, "trades"] => id(t).map(Self::Trades),
+            ["tournament", t, "chat"] => id(t).map(Self::Chat),
+            ["tournament", t, "practice"] => id(t).map(Self::Practice),
+            ["tournament", t, "report", c] => {
+                id(t).zip(id(c)).map(|(tournament, competition)| Self::Report {
+                    tournament,
+                    competition,
+                })
+            }
+            ["tournament", t, "player", p] => id(t)
+                .zip(id(p))
+                .map(|(tournament, player)| Self::Player { tournament, player }),
             ["tournament", t, "user", u, "picks"] => id(t)
                 .zip(id(u))
                 .map(|(tournament, user)| Self::Picks { tournament, user }),
@@ -69,6 +101,17 @@ impl Route {
             Self::Tournament(t) => format!("#/tournament/{t}"),
             Self::Draft(t) => format!("#/tournament/{t}/draft"),
             Self::Points(t) => format!("#/tournament/{t}/points"),
+            Self::Rules(t) => format!("#/tournament/{t}/rules"),
+            Self::Season(t) => format!("#/tournament/{t}/season"),
+            Self::Bids(t) => format!("#/tournament/{t}/bids"),
+            Self::Trades(t) => format!("#/tournament/{t}/trades"),
+            Self::Chat(t) => format!("#/tournament/{t}/chat"),
+            Self::Practice(t) => format!("#/tournament/{t}/practice"),
+            Self::Report {
+                tournament,
+                competition,
+            } => format!("#/tournament/{tournament}/report/{competition}"),
+            Self::Player { tournament, player } => format!("#/tournament/{tournament}/player/{player}"),
             Self::Picks { tournament, user } => format!("#/tournament/{tournament}/user/{user}/picks"),
             Self::Scores {
                 tournament,
@@ -85,9 +128,9 @@ impl Route {
 
     /// Whether the page belongs to a tournament, as its participants see it.
     pub fn in_tournament(self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Self::Tournament(_) | Self::Points(_) | Self::Draft(_) | Self::Picks { .. } | Self::Scores { .. }
+            Self::Tournaments | Self::Account | Self::Notifications | Self::Admin | Self::AdminTournament(_)
         )
     }
 
@@ -99,8 +142,16 @@ impl Route {
                 Some(Self::Tournaments)
             }
             Self::AdminTournament(_) => Some(Self::Admin),
+            Self::Practice(tournament) => Some(Self::Draft(tournament)),
             Self::Draft(tournament)
             | Self::Points(tournament)
+            | Self::Rules(tournament)
+            | Self::Season(tournament)
+            | Self::Bids(tournament)
+            | Self::Trades(tournament)
+            | Self::Chat(tournament)
+            | Self::Report { tournament, .. }
+            | Self::Player { tournament, .. }
             | Self::Picks { tournament, .. }
             | Self::Scores { tournament, .. } => Some(Self::Tournament(tournament)),
         }
@@ -135,6 +186,20 @@ mod tests {
             Route::Account,
             Route::Notifications,
             Route::Draft(3),
+            Route::Rules(3),
+            Route::Season(3),
+            Route::Bids(3),
+            Route::Trades(3),
+            Route::Chat(3),
+            Route::Practice(3),
+            Route::Report {
+                tournament: 3,
+                competition: 78195,
+            },
+            Route::Player {
+                tournament: 3,
+                player: 75412,
+            },
             Route::Admin,
             Route::AdminTournament(3),
         ] {

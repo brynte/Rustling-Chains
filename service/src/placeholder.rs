@@ -70,6 +70,7 @@ pub async fn create(db: &DatabaseConnection, tournament_id: i32, new: NewPlaceho
         id: NotSet,
         competition_id: Set(id),
         fantasy_tournament_id: Set(tournament_id),
+        season_id: NotSet,
     }
     .insert(&txn)
     .await

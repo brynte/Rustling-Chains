@@ -5,16 +5,24 @@ use crate::admin::AdminPage;
 use crate::admin_tournament::AdminTournamentPage;
 use crate::api::{segment, Api, Load, Submit};
 use crate::background::Background;
+use crate::bids_page::BidsPage;
+use crate::chat_page::ChatPage;
 use crate::draft_page::DraftPage;
 use crate::login_form::{self, Mode, Sent};
 use crate::notifications::{NotificationsPage, INBOX};
 use crate::picks::PicksPage;
+use crate::player_page::PlayerPage;
 use crate::points_page::PointsPage;
+use crate::practice::PracticePage;
+use crate::report_page::ReportPage;
 use crate::route::{invite_token, reset_token, Route};
+use crate::rules_page::RulesPage;
 use crate::scores::ScoresPage;
+use crate::season_page::SeasonPage;
 use crate::theme;
 use crate::tournament::TournamentPage;
 use crate::tournaments::TournamentsPage;
+use crate::trades_page::TradesPage;
 use crate::types::{Inbox, Me};
 use crate::widgets::{Ask, Cx, Toasts};
 use egui::RichText;
@@ -35,6 +43,14 @@ enum Page {
     Points(PointsPage),
     Draft(DraftPage),
     Scores(ScoresPage),
+    Rules(RulesPage),
+    Season(SeasonPage),
+    Bids(BidsPage),
+    Trades(TradesPage),
+    Chat(ChatPage),
+    Practice(PracticePage),
+    Report(ReportPage),
+    Player(PlayerPage),
     Account(AccountPage),
     Notifications(NotificationsPage),
     Admin(AdminPage),
@@ -385,6 +401,17 @@ impl eframe::App for App {
             Route::Tournaments => Page::Tournaments(TournamentsPage::new(&cx)),
             Route::Draft(id) => Page::Draft(DraftPage::new(&cx, id)),
             Route::Points(id) => Page::Points(PointsPage::new(&cx, id)),
+            Route::Rules(id) => Page::Rules(RulesPage::new(&cx, id)),
+            Route::Season(id) => Page::Season(SeasonPage::new(&cx, id)),
+            Route::Bids(id) => Page::Bids(BidsPage::new(&cx, id)),
+            Route::Trades(id) => Page::Trades(TradesPage::new(&cx, id)),
+            Route::Chat(id) => Page::Chat(ChatPage::new(&cx, id)),
+            Route::Practice(id) => Page::Practice(PracticePage::new(&cx, id)),
+            Route::Report {
+                tournament,
+                competition,
+            } => Page::Report(ReportPage::new(&cx, tournament, competition)),
+            Route::Player { tournament, player } => Page::Player(PlayerPage::new(&cx, tournament, player)),
             Route::Tournament(id) => Page::Tournament(TournamentPage::new(&cx, id)),
             Route::Picks { tournament, user } => Page::Picks(PicksPage::new(&cx, tournament, user)),
             Route::Scores {
@@ -399,7 +426,7 @@ impl eframe::App for App {
                 .show(ui, |ui| {
                     // Only the three columns of a tournament need a wide page.
                     let max = match route {
-                        Route::Tournament(_) | Route::Draft(_) => 1200.0,
+                        Route::Tournament(_) | Route::Draft(_) | Route::Practice(_) => 1200.0,
                         Route::Admin | Route::AdminTournament(_) => 900.0,
                         _ => 700.0,
                     };
@@ -427,6 +454,14 @@ impl eframe::App for App {
                                     Page::Draft(p) => p.show(ui, &mut cx),
                                     Page::Points(p) => p.show(ui, &mut cx),
                                     Page::Scores(p) => p.show(ui, &mut cx),
+                                    Page::Rules(p) => p.show(ui, &mut cx),
+                                    Page::Season(p) => p.show(ui, &mut cx),
+                                    Page::Bids(p) => p.show(ui, &mut cx),
+                                    Page::Trades(p) => p.show(ui, &mut cx),
+                                    Page::Chat(p) => p.show(ui, &mut cx),
+                                    Page::Practice(p) => p.show(ui, &mut cx),
+                                    Page::Report(p) => p.show(ui, &mut cx),
+                                    Page::Player(p) => p.show(ui, &mut cx),
                                 }
                                 ui.add_space(60.0);
                             },

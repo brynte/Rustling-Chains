@@ -77,6 +77,9 @@ impl TournamentsPage {
                 .next
                 .as_ref()
                 .is_some_and(|n| n.starts_at - chrono::Utc::now() < chrono::Duration::days(7));
+            if soon {
+                status::absent(ui, s, Some(&full_name(statuses, s)));
+            }
             if (soon || s.window == ExchangeWindow::AllowedToExchange)
                 && status::warning(ui, s, Some(&full_name(statuses, s)), true)
             {

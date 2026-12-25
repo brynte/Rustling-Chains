@@ -17,6 +17,12 @@ pub struct Model {
     pub scoring: Option<String>,
     /// The main tournament, when this is a part of one
     pub parent_id: Option<i32>,
+    /// What the owner has chosen beside the points, as JSON
+    pub rules: Option<String>,
+    /// From the owner, at the top of the page
+    pub notice: Option<String>,
+    pub notice_at: Option<DateTimeWithTimeZone>,
+    pub bids_decided_at: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

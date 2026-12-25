@@ -424,6 +424,7 @@ impl CompetitionInfo {
         // TODO: ADD STATUS TO ROUND
 
         self.make_sure_all_players_exist_in_db(db).await?;
+        crate::holes::save(db, self.competition_id as i32, self.hole_counts()).await?;
 
         let player_round_scores = self
             .rounds
@@ -471,13 +472,47 @@ impl CompetitionInfo {
         Ok(())
     }
 
+    /// What those on the bench would have given.
+    async fn save_bench(
+        &self,
+        db: &impl ConnectionTrait,
+        tournament_id: i32,
+        scores: Vec<UserScore>,
+    ) -> Result<(), GenericError> {
+        let competition_id = self.competition_id as i32;
+        bench_score::Entity::delete_many()
+            .filter(bench_score::Column::FantasyTournamentId.eq(tournament_id))
+            .filter(bench_score::Column::CompetitionId.eq(competition_id))
+            .exec(db)
+            .await
+            .map_err(crate::admin::db_error)?;
+        if !scores.is_empty() {
+            bench_score::Entity::insert_many(scores.into_iter().map(|s| bench_score::ActiveModel {
+                fantasy_tournament_id: Set(tournament_id),
+                competition_id: Set(competition_id),
+                user_id: Set(s.user),
+                pdga_number: Set(s.pdga_num as i32),
+                score: Set(s.score),
+            }))
+            .exec_without_returning(db)
+            .await
+            .map_err(crate::admin::db_error)?;
+        }
+        Ok(())
+    }
+
     pub async fn save_user_scores(
         &self,
         db: &impl ConnectionTrait,
         fantasy_tournament_id: u32,
     ) -> Result<(), GenericError> {
         self.make_sure_all_players_exist_in_db(db).await?;
-        let mut user_scores = self.get_user_scores(db, fantasy_tournament_id).await?;
+        let (mut user_scores, benched): (Vec<_>, Vec<_>) = self
+            .get_user_scores(db, fantasy_tournament_id)
+            .await?
+            .into_iter()
+            .partition(|s| s.counts);
+        self.save_bench(db, fantasy_tournament_id as i32, benched).await?;
         if !user_scores.is_empty() {
             let before: crate::live::Scores = UserCompetitionScoreInFantasyTournament::find()
                 .filter(

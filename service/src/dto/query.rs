@@ -1,8 +1,11 @@
 use chrono::{TimeZone, Utc};
 use sea_orm::ActiveValue::Set;
-use sea_orm::{EntityTrait, IntoActiveModel, NotSet};
+use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, NotSet, QueryFilter};
+use std::collections::{BTreeMap, HashMap};
 
+use crate::dto::pdga::player_scoring::PlayerStatus;
 use crate::dto::pdga::{PlayerScore, RoundStatus};
+use crate::holes::HoleCounts;
 
 use super::*;
 
@@ -43,6 +46,7 @@ impl UserScore {
             manual: Set(false),
             placement: Set(Some(self.placement as i32)),
             tied_with: Set(Some(self.tied_with as i32)),
+            multiplier: Set(self.multiplier),
         }
     }
 }
@@ -62,8 +66,7 @@ impl CreateTournament {
                 None => NotSet,
             },
             shared_slots: Set(self.shared_slots),
-            scoring: Set(None),
-            parent_id: Set(None),
+            ..Default::default()
         }
     }
 }
@@ -138,6 +141,7 @@ impl CompetitionInfo {
             id: NotSet,
             competition_id: Set(self.competition_id as i32),
             fantasy_tournament_id: Set(fantasy_tournament_id as i32),
+            season_id: NotSet,
         }
     }
 
@@ -217,61 +221,97 @@ impl CompetitionInfo {
         }
     }
 
+    /// What the holes of all rounds add up to, for each player.
+    pub(crate) fn hole_counts(&self) -> HashMap<i32, HoleCounts> {
+        let mut all: HashMap<i32, HoleCounts> = HashMap::new();
+        for round in &self.rounds {
+            for p in &round.players {
+                if !p.holes.is_empty() {
+                    all.entry(p.pdga_number as i32)
+                        .or_default()
+                        .add_round(&p.holes, p.started == PlayerStatus::Finished);
+                }
+            }
+        }
+        all
+    }
+
+    /// What everyone's players have scored, also those on the bench.
     pub(super) async fn get_user_scores(
         &self,
         db: &impl ConnectionTrait,
         fantasy_tournament_id: u32,
     ) -> Result<Vec<UserScore>, GenericError> {
-        let mut user_scores: Vec<UserScore> = Vec::new();
-        let players = self.get_current_player_scores()?;
-        let scoring = crate::scoring::of_tournament(db, fantasy_tournament_id as i32).await?;
+        let id = fantasy_tournament_id as i32;
+        let tournament = crate::rules::find(db, id).await?;
+        let rules = crate::rules::of(&tournament);
+        let scoring = crate::scoring::of_tournament(db, id).await?;
+        let level: CompetitionLevel = competition::Entity::find_by_id(self.competition_id as i32)
+            .one(db)
+            .await
+            .map_err(|_| GenericError::UnknownError("Unable to find competition"))?
+            .ok_or(GenericError::NotFound("Competition not found"))?
+            .level
+            .into();
+        let lineups = crate::lineup::lock(db, id, self.competition_id as i32, &rules).await?;
+        let holes = self.hole_counts();
 
-        for player in players {
-            let score = player
-                .get_user_fantasy_score(db, fantasy_tournament_id, self.competition_id, &scoring)
-                .await?;
-            if let Some(score) = score {
-                user_scores.push(score);
-            }
+        // The placement, and how many share it
+        let mut played: HashMap<i32, (u32, u32)> = HashMap::new();
+        for p in self.get_current_player_scores()? {
+            played
+                .entry(p.pdga_number as i32)
+                .or_insert((u32::from(p.placement), p.tied_with()));
         }
-        let tournament = super::super::query::get_fantasy_tournament_model(db, fantasy_tournament_id as i32)
-            .await?
-            .ok_or(GenericError::NotFound("Tournament not found"))?;
-        let (max_picks, bench_size) = (tournament.max_picks_per_user, tournament.bench_size);
-        let shared = tournament.shared_slots;
-        let mut filtered_scores = Vec::new();
-        // Those who share slots are looked at together
-        let divs = user_scores
-            .iter()
-            .map(|score| (!shared).then_some(score.division))
-            .dedup()
-            .collect_vec();
-
-        let mut user_ids = user_scores.iter().map(|score| score.user).collect_vec();
-        user_ids.dedup();
-
-        for user_id in user_ids {
-            for div in &divs {
-                let played_picks = user_scores
-                    .clone()
-                    .into_iter()
-                    .filter(|score| score.user == user_id && div.map_or(true, |d| score.division == d))
-                    .collect_vec();
-                let amount_of_played_picks = played_picks.len();
-                for pick in played_picks {
-                    if crate::roster::counts(
-                        pick.slot as i32,
-                        max_picks,
-                        bench_size,
-                        amount_of_played_picks as i32,
-                    ) {
-                        filtered_scores.push(pick);
-                    }
-                }
+        if scoring.holes.is_some() {
+            // Those who missed the cut keep what their holes gave
+            for player in holes.keys() {
+                played.entry(*player).or_insert((0, 0));
             }
         }
 
-        Ok(filtered_scores)
+        let mut groups: BTreeMap<(i32, Option<String>), Vec<fantasy_pick::Model>> = BTreeMap::new();
+        for pick in fantasy_pick::Entity::find()
+            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .all(db)
+            .await
+            .map_err(|_| GenericError::UnknownError("Unable to read the picks"))?
+        {
+            if played.contains_key(&pick.player) {
+                // Those who share slots are looked at together
+                let division =
+                    (!tournament.shared_slots).then(|| Division::from(pick.division.clone()).to_string());
+                groups.entry((pick.user, division)).or_default().push(pick);
+            }
+        }
+
+        let mut scores = Vec::new();
+        for ((user, _), picks) in groups {
+            let lineup = lineups.get(&user).copied().unwrap_or_default();
+            let amount = picks.len() as i32;
+            for pick in picks {
+                let (placement, tied_with) = played[&pick.player];
+                let multiplier = lineup.multiplier(pick.player, &rules);
+                scores.push(UserScore {
+                    user,
+                    score: scoring.points(placement, tied_with, &level, holes.get(&pick.player), multiplier),
+                    competition_id: self.competition_id,
+                    pdga_num: pick.player as u32,
+                    fantasy_tournament_id,
+                    placement,
+                    tied_with,
+                    multiplier,
+                    counts: lineup.bench_counts()
+                        || crate::roster::counts(
+                            pick.pick_number,
+                            tournament.max_picks_per_user,
+                            tournament.bench_size,
+                            amount,
+                        ),
+                });
+            }
+        }
+        Ok(scores)
     }
 
     pub fn status(&self) -> CompetitionStatus {

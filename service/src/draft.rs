@@ -14,7 +14,8 @@ use crate::{get_competitions_in_fantasy_tournament, get_user_participants_in_tou
 use chrono::{Duration, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
 use entity::{
-    draft, draft_wish, fantasy_pick, fantasy_tournament, fantasy_tournament_division, player, user,
+    draft, draft_wish, fantasy_pick, fantasy_tournament, fantasy_tournament_division, past_season, player,
+    user,
 };
 use log::error;
 use rand::seq::SliceRandom;
@@ -107,6 +108,14 @@ async fn going_on(db: &impl ConnectionTrait, id: i32) -> Result<Option<draft::Mo
 /// or its main tournament's.
 pub(crate) async fn is_done(db: &impl ConnectionTrait, id: i32) -> Result<bool> {
     let main = tournament(db, id).await?.parent_id;
+    // A draft of an earlier season does not count
+    let since = past_season::Entity::find()
+        .filter(past_season::Column::FantasyTournamentId.eq(id))
+        .order_by_desc(past_season::Column::Id)
+        .one(db)
+        .await
+        .map_err(db_error)?
+        .map(|s| s.ended_at);
     for in_tournament in std::iter::once(id).chain(main) {
         let row = draft::Entity::find_by_id(in_tournament)
             .one(db)
@@ -115,7 +124,8 @@ pub(crate) async fn is_done(db: &impl ConnectionTrait, id: i32) -> Result<bool> 
         let Some(row) = row else { continue };
         let d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
         let filled = in_tournament == id || d.subs.iter().any(|r| r.tournament == id);
-        if filled && d.status == DraftStatus::Done {
+        let this_season = since.map_or(true, |s| d.started >= s.timestamp());
+        if filled && this_season && d.status == DraftStatus::Done {
             return Ok(true);
         }
     }
@@ -213,7 +223,7 @@ async fn start_with(db: &DatabaseConnection, id: i32, new: StartDraft, planned: 
     let rosters: Vec<&Roster> = std::iter::once(&main).chain(&subs).collect();
     let tournaments: Vec<i32> = rosters.iter().map(|r| r.tournament).collect();
     for &tournament in &tournaments {
-        let running = get_competitions_in_fantasy_tournament(&txn, tournament)
+        let running = get_competitions_in_fantasy_tournament(&txn, tournament, false)
             .await?
             .iter()
             .any(|c| c.status == CompetitionStatus::Running);

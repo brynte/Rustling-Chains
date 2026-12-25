@@ -37,12 +37,12 @@ pub async fn show(
     user_id: i32,
     requester: i32,
 ) -> Result<FantasyPicks> {
-    require_shared(db, tournament_id).await?;
     let picks = fantasy_pick::Entity::find()
         .find_also_related(Player)
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
         .filter(fantasy_pick::Column::User.eq(user_id))
         .order_by_asc(fantasy_pick::Column::PickNumber)
+        .order_by_asc(fantasy_pick::Column::Division)
         .all(db)
         .await
         .map_err(db_error)?;
@@ -73,6 +73,7 @@ pub async fn save(
     may_move: bool,
 ) -> Result<()> {
     let txn = begin(db).await?;
+    require_shared(&txn, tournament_id).await?;
     crate::draft::require_none(&txn, tournament_id).await?;
     if !members(&txn, tournament_id).await?.contains(&user_id) {
         return Err(GenericError::NotPermitted(

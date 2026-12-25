@@ -4,8 +4,10 @@ use crate::api::{Api, Load, Submit};
 use crate::create_dialog::{CreateDialog, Outcome};
 use crate::event_picker::EventPicker;
 use crate::invite_dialog::InviteDialog;
+use crate::league::Board;
 use crate::list_dialog::{self, ListDialog};
 use crate::live::{self, Ticker};
+use crate::notice::{self, NoticeDialog};
 use crate::route::Route;
 use crate::settings_dialog::{self, SettingsDialog};
 use crate::status;
@@ -47,6 +49,8 @@ pub struct TournamentPage {
     settings: Option<SettingsDialog>,
     /// Asking whether to remove this sub-tournament.
     remove: Option<Submit>,
+    board: Load<Board>,
+    notice: Option<NoticeDialog>,
 }
 
 impl TournamentPage {
@@ -54,6 +58,7 @@ impl TournamentPage {
     pub fn refresh(&mut self, api: &Api) {
         self.status.reload(api.get(&status_path(self.id)));
         self.all.reload(api.get("/me/status"));
+        self.board.update(api.get(&board_path(self.id)));
     }
 
     pub fn competition_added(&mut self, api: &Api) {
@@ -81,6 +86,8 @@ impl TournamentPage {
             new_sub: None,
             settings: None,
             remove: None,
+            board: Load::new(api.get(&board_path(id))),
+            notice: None,
         }
     }
 
@@ -96,6 +103,7 @@ impl TournamentPage {
         self.all.poll(cx.api);
         self.participants.poll(cx.api);
         self.parts.poll(cx.api);
+        self.board.poll(cx.api);
 
         let owner = self.tournament.ok().is_some_and(|t| cx.owns(t.owner_id));
         let sub = self.tournament.ok().is_some_and(|t| t.parent_id.is_some());
@@ -129,11 +137,9 @@ impl TournamentPage {
             if owner && ui.button("Settings").clicked() {
                 self.settings = Some(SettingsDialog::new(cx, self.id, sub));
             }
-            if ui.button("Draft").clicked() {
-                *cx.go = Some(Route::Draft(self.id));
-            }
-            if ui.button("Points").clicked() {
-                *cx.go = Some(Route::Points(self.id));
+            if owner && ui.button("Notice").clicked() {
+                let now = self.board.ok().and_then(|b| b.notice.clone());
+                self.notice = Some(NoticeDialog::new(now.unwrap_or_default()));
             }
             if owner && !sub && ui.button("New sub-tournament").clicked() {
                 self.new_sub = Some(CreateDialog::new(
@@ -150,6 +156,10 @@ impl TournamentPage {
                 *cx.ask = Some(Ask::ViewAsParticipant);
             }
         });
+        self.pages(ui, cx);
+        if let Some(board) = self.board.ok() {
+            notice::show(ui, board);
+        }
         if let Some(status) = self.status.ok().filter(|s| s.member) {
             if let Some(id) = status::draft(ui, status, None) {
                 *cx.go = Some(Route::Draft(id));
@@ -160,6 +170,7 @@ impl TournamentPage {
                     user: cx.me,
                 });
             }
+            status::absent(ui, status, None);
             if status::panel(ui, status) {
                 self.status.reload(cx.api.get(&status_path(self.id)));
             }
@@ -198,6 +209,46 @@ impl TournamentPage {
         self.new_sub_dialog(ui.ctx(), cx);
         self.settings_dialog(ui.ctx(), cx);
         self.remove_dialog(ui.ctx(), cx);
+        if self
+            .notice
+            .as_mut()
+            .is_some_and(|d| d.show(ui.ctx(), cx, self.id))
+        {
+            self.notice = None;
+            self.board.reload(cx.api.get(&board_path(self.id)));
+        }
+    }
+
+    /// The way to the tournament's other pages.
+    fn pages(&self, ui: &mut Ui, cx: &mut Cx) {
+        let id = self.id;
+        let rules = self.status.ok().map(|s| &s.rules);
+        let unread = self.board.ok().map_or(0, |b| b.unread);
+        ui.horizontal_wrapped(|ui| {
+            let mut to = |ui: &mut Ui, text: &str, route| {
+                if ui.button(text).clicked() {
+                    *cx.go = Some(route);
+                }
+            };
+            to(ui, "Draft", Route::Draft(id));
+            if rules.is_some_and(|r| r.bids.is_some()) {
+                to(ui, "Bids", Route::Bids(id));
+            }
+            if rules.is_some_and(|r| r.trades) {
+                to(ui, "Trade offers", Route::Trades(id));
+            }
+            to(ui, "Season", Route::Season(id));
+            to(ui, "Points", Route::Points(id));
+            to(ui, "Rules", Route::Rules(id));
+            let chat = if unread > 0 {
+                widgets::primary_button(&format!("Chat ({unread})"))
+            } else {
+                egui::Button::new("Chat")
+            };
+            if ui.add(chat).clicked() {
+                *cx.go = Some(Route::Chat(id));
+            }
+        });
     }
 
     fn section(&mut self, ui: &mut Ui, cx: &mut Cx, tab: Tab) {
@@ -241,7 +292,7 @@ impl TournamentPage {
                         .flatten()
                         .map(|p| &p.user)
                         .collect();
-                    live::latest(ui, live, None, &names);
+                    live::latest(ui, cx.api, live, None, &names);
                 }
             }),
             Tab::Competitions => widgets::loaded(ui, &self.competitions, |ui, list| {
@@ -449,6 +500,10 @@ impl TournamentPage {
 
 fn parts_path(tournament: i32) -> String {
     format!("/fantasy-tournament/{tournament}/parts")
+}
+
+fn board_path(tournament: i32) -> String {
+    format!("/fantasy-tournament/{tournament}/board")
 }
 
 pub fn status_path(tournament: i32) -> String {

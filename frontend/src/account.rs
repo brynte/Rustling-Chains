@@ -72,6 +72,9 @@ pub struct AccountPage {
     /// As the boxes are ticked.
     ticked: Option<MailSettings>,
     save_mails: Submit,
+    /// The secret address of the user's calendar.
+    calendar: Option<Load<String>>,
+    new_calendar: Submit,
 }
 
 impl AccountPage {
@@ -83,6 +86,7 @@ impl AccountPage {
         }
 
         self.mail_settings(ui, cx);
+        self.calendar(ui, cx);
 
         widgets::section(ui, "Change password");
         if self.submit.poll(cx.api) {
@@ -120,6 +124,41 @@ impl AccountPage {
         self.email.fields(ui, cx, true);
     }
 
+    fn calendar(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        const PATH: &str = "/my-calendar";
+        widgets::section(ui, "Calendar");
+        widgets::muted(
+            ui,
+            "Drafts, trading windows, bids and competitions in your own calendar app. Add this address as a \
+             calendar subscription. Keep it to yourself: anyone who has it can see the calendar.",
+        );
+        let load = self.calendar.get_or_insert_with(|| Load::new(cx.api.get(PATH)));
+        load.poll(cx.api);
+        if self.new_calendar.poll(cx.api) {
+            cx.toasts.add(ui.ctx(), "The old address has stopped working");
+            load.reload(cx.api.get(PATH));
+        }
+        widgets::loaded(ui, load, |ui, address| {
+            ui.add(egui::Label::new(egui::RichText::new(address).small()).wrap());
+            ui.horizontal(|ui| {
+                if ui.button("Copy the address").clicked() {
+                    ui.ctx().copy_text(address.clone());
+                    cx.toasts.add(ui.ctx(), "Copied");
+                }
+                if ui
+                    .add_enabled(!self.new_calendar.busy(), egui::Button::new("New address"))
+                    .on_hover_text("The old one stops working")
+                    .clicked()
+                {
+                    self.new_calendar.start(cx.api.post(PATH, None::<&()>));
+                }
+            });
+        });
+        if let Some(e) = &self.new_calendar.error {
+            widgets::error(ui, e);
+        }
+    }
+
     /// Saved as soon as a box is ticked.
     fn mail_settings(&mut self, ui: &mut Ui, cx: &mut Cx) {
         const PATH: &str = "/me/mail-settings";
@@ -144,6 +183,11 @@ impl AccountPage {
                     &mut ticked.draft,
                     "When a draft starts, and when it is my turn in a slow one",
                 );
+                ui.checkbox(
+                    &mut ticked.deals,
+                    "When I am offered a trade, and how bids and trades went",
+                );
+                ui.checkbox(&mut ticked.report, "A report after each competition");
             });
             if *ticked != before {
                 self.save_mails.start(cx.api.post(PATH, Some(&*ticked)));

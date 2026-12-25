@@ -226,6 +226,7 @@ pub async fn insert_competition_in_fantasy(
                         id: NotSet,
                         competition_id: Set(competition_id as i32),
                         fantasy_tournament_id: Set(fantasy_tournament_id as i32),
+                        season_id: NotSet,
                     }
                     .save(db)
                     .await

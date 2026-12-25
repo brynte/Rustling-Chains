@@ -68,8 +68,9 @@ impl NotificationsPage {
                                 .format("%-d %B %Y, %H:%M")
                                 .to_string();
                             ui.label(RichText::new(time).small().color(theme::MUTED));
-                            if ui.link("Open the tournament").clicked() {
-                                *cx.go = Some(Route::Tournament(n.tournament_id));
+                            if ui.link("Open").clicked() {
+                                let address = format!("#/tournament/{}/{}", n.tournament_id, n.page);
+                                *cx.go = Some(Route::parse(&address));
                             }
                         });
                     });

@@ -2,6 +2,7 @@
 
 use crate::api::{Api, Load};
 use crate::background::Background;
+use crate::portrait::portrait;
 use crate::route::Route;
 use crate::theme;
 use crate::types::Me;
@@ -116,6 +117,29 @@ pub fn row_with(
     right: Option<RichText>,
     more: Option<RichText>,
 ) -> egui::Response {
+    any_row(ui, None, title, subtitle, right, more)
+}
+
+/// As `row`, for a disc golfer: with the picture first.
+pub fn player_row(
+    ui: &mut Ui,
+    api: &Api,
+    pdga_number: i32,
+    title: &str,
+    subtitle: &str,
+    right: Option<RichText>,
+) -> egui::Response {
+    any_row(ui, Some((api, pdga_number)), title, subtitle, right, None)
+}
+
+fn any_row(
+    ui: &mut Ui,
+    picture: Option<(&Api, i32)>,
+    title: &str,
+    subtitle: &str,
+    right: Option<RichText>,
+    more: Option<RichText>,
+) -> egui::Response {
     let frame = egui::Frame::new()
         .fill(theme::CARD)
         .corner_radius(8)
@@ -127,6 +151,9 @@ pub fn row_with(
         let height = if subtitle.is_empty() { 22.0 } else { 40.0 };
         ui.spacing_mut().interact_size.y = height;
         ui.horizontal(|ui| {
+            if let Some((api, number)) = picture {
+                portrait(ui, api, number, 40.0);
+            }
             // The right part first, so that a long title is cut and not it.
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(right) = right {
@@ -206,6 +233,25 @@ pub fn entered(ui: &Ui, field: &egui::Response) -> bool {
         field.request_focus();
     }
     entered
+}
+
+/// A card that holds more than a row.
+pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .fill(theme::CARD)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(14, 10))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            add(ui)
+        })
+        .inner
+}
+
+/// A disc golfer in a line of text. True when clicked.
+pub fn player(ui: &mut Ui, api: &Api, pdga_number: i32, name: &str) -> bool {
+    portrait(ui, api, pdga_number, 28.0);
+    ui.link(name).clicked()
 }
 
 /// A field for a password.

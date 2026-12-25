@@ -4,8 +4,9 @@
 use crate::admin::{begin, commit, db_error};
 use crate::dto::CompetitionLevel::{self, *};
 use crate::error::GenericError;
+use crate::holes::{self, HoleCounts, HolePoints};
 use entity::user_competition_score_in_fantasy_tournament as user_score;
-use entity::{competition, fantasy_tournament};
+use entity::{competition, competition_in_fantasy_tournament, fantasy_tournament};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use sea_orm::ActiveValue::Set;
 use sea_orm::{
@@ -40,6 +41,9 @@ pub struct Scoring {
     pub places: Vec<u32>,
     /// How much of the points each tier gives, in percent
     pub levels: HashMap<CompetitionLevel, u32>,
+    /// None when only the placement gives points
+    #[serde(default)]
+    pub holes: Option<HolePoints>,
 }
 
 #[derive(Serialize, JsonSchema, Debug)]
@@ -82,6 +86,7 @@ impl Scoring {
         Self {
             places,
             levels: LEVELS.into_iter().collect(),
+            holes: None,
         }
     }
 
@@ -93,12 +98,30 @@ impl Scoring {
             .unwrap_or(0)
     }
 
-    /// The points for a placement shared with `tied_with` others. They get the
-    /// average of the places that they fill.
-    pub fn points(&self, place: u32, tied_with: u32, level: &CompetitionLevel) -> i32 {
-        let sum: u32 = (place..=place + tied_with).map(|p| self.for_place(p)).sum();
+    /// The points for a placement shared with `tied_with` others, who get the
+    /// average of the places that they fill, and for the holes. `multiplier` is in
+    /// percent. Those without a placement, as when they did not finish, have 0.
+    pub fn points(
+        &self,
+        place: u32,
+        tied_with: u32,
+        level: &CompetitionLevel,
+        holes: Option<&HoleCounts>,
+        multiplier: i32,
+    ) -> i32 {
+        let placed = if place == 0 {
+            0
+        } else {
+            let sum: u32 = (place..=place + tied_with).map(|p| self.for_place(p)).sum();
+            sum / (tied_with + 1)
+        };
+        let holes = match (&self.holes, holes) {
+            (Some(points), Some(counts)) => points.points(counts),
+            _ => 0,
+        };
         let percent = self.levels.get(level).copied().unwrap_or(0);
-        (f64::from(sum / (tied_with + 1)) * f64::from(percent) / 100.0).round() as i32
+        let points = (f64::from(placed as i32 + holes) * f64::from(percent) / 100.0).round();
+        (points * f64::from(multiplier) / 100.0).round() as i32
     }
 
     fn check(&self) -> Result<()> {
@@ -114,6 +137,9 @@ impl Scoring {
         }
         if self.levels.values().any(|p| *p > MAX_PERCENT) {
             return bad("A tier can give at most 1000 %");
+        }
+        if let Some(holes) = &self.holes {
+            holes.check()?;
         }
         Ok(())
     }
@@ -190,12 +216,33 @@ pub async fn update(db: &DatabaseConnection, tournament_id: i32, new: Scoring) -
         .all(&txn)
         .await
         .map_err(db_error)?;
+    // What has been archived with an earlier season stays as it was
+    let archived: Vec<i32> = competition_in_fantasy_tournament::Entity::find()
+        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(competition_in_fantasy_tournament::Column::SeasonId.is_not_null())
+        .all(&txn)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|c| c.competition_id)
+        .collect();
+    let competitions = scores.iter().map(|(s, _)| s.competition_id).collect();
+    let counts = holes::of_competitions(&txn, competitions).await?;
     for (score, competition) in scores {
         let (Some(place), Some(tied), Some(competition)) = (score.placement, score.tied_with, competition)
         else {
             continue;
         };
-        let points = new.points(place as u32, tied as u32, &competition.level.into());
+        if archived.contains(&score.competition_id) {
+            continue;
+        }
+        let points = new.points(
+            place as u32,
+            tied as u32,
+            &competition.level.into(),
+            counts.get(&(score.competition_id, score.pdga_number)),
+            score.multiplier,
+        );
         if points != score.score {
             let mut score = score.into_active_model();
             score.score = Set(points);
@@ -222,12 +269,45 @@ mod tests {
             (50, 0, Elite, 2),
             (51, 0, Major, 0),
             (0, 0, Major, 0),
+            // Several who did not finish
+            (0, 3, Major, 0),
             // 85 and 75 are shared, and so are 2, 0 and 0
             (2, 1, Elite, 80),
             (50, 2, Elite, 0),
         ] {
-            assert_eq!(s.points(place, tied, &level), points, "{place} {tied} {level:?}");
+            assert_eq!(
+                s.points(place, tied, &level, None, 100),
+                points,
+                "{place} {tied} {level:?}"
+            );
         }
+    }
+
+    #[test]
+    fn holes_and_captains() {
+        let mut s = Scoring::default();
+        let counts = HoleCounts {
+            birdies: 10,
+            bogeys: 3,
+            ..Default::default()
+        };
+        assert_eq!(s.points(1, 0, &Elite, Some(&counts), 200), 200);
+        s.holes = Some(HolePoints {
+            ace: 15,
+            albatross: 24,
+            eagle: 8,
+            birdie: 3,
+            par: 0,
+            bogey: -2,
+            double_bogey: -4,
+            worse: -5,
+            clean_round: 5,
+            streak: 3,
+        });
+        assert_eq!(s.points(1, 0, &Elite, Some(&counts), 100), 124);
+        assert_eq!(s.points(1, 0, &Major, Some(&counts), 200), 496);
+        // Also without a placement
+        assert_eq!(s.points(0, 5, &Elite, Some(&counts), 100), 24);
     }
 
     #[test]

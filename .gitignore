@@ -16,3 +16,6 @@ copy-prod-to-local.nu
 
 # Raspberry Pi-bygget
 /deploy/pi/
+
+# Bilder på spelare som servern har hämtat
+/cache/

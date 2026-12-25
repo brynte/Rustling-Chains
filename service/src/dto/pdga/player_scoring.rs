@@ -1,16 +1,13 @@
-use crate::dto::{CompetitionLevel, Division, UserScore};
+use crate::dto::Division;
+use entity::player_round_score;
 use entity::player_round_score::ActiveModel;
-use entity::{fantasy_pick, player_round_score, user};
 
 use crate::dto::pdga::ApiPlayer;
 use crate::error::GenericError;
-use crate::scoring::Scoring;
-use entity::prelude::{FantasyPick, User};
 use itertools::Itertools;
 use log::warn;
 use sea_orm::prelude::DateTimeWithTimeZone;
 use sea_orm::ActiveValue::Set;
-use sea_orm::ModelTrait;
 use sea_orm::{ColumnTrait, QueryFilter};
 use sea_orm::{ConnectionTrait, DbErr, EntityTrait, IntoActiveModel, NotSet};
 
@@ -90,6 +87,8 @@ enum Tied {
 pub struct PlayerScore {
     pub pdga_number: u32,
     pub hole_scores: Vec<u8>,
+    /// The throws and the par of each hole that has been played
+    pub holes: Vec<(u8, u8)>,
     pub throws: u8,
     pub round_to_par: i16,
     pub placement: u16,
@@ -102,7 +101,25 @@ pub struct PlayerScore {
     tied: Tied,
 }
 
+/// The holes in between that have no score yet are left out, with their pars.
+fn holes_played(scores: &[String], pars: Option<&str>) -> Vec<(u8, u8)> {
+    let pars = pars.unwrap_or_default().split(',');
+    scores
+        .iter()
+        .zip(pars)
+        .filter_map(|(s, p)| Some((s.trim().parse().ok()?, p.trim().parse().ok()?)))
+        .filter(|(throws, _)| *throws > 0)
+        .collect()
+}
+
 impl PlayerScore {
+    pub(crate) fn tied_with(&self) -> u32 {
+        match self.tied {
+            Tied::Tied(others) => others as u32,
+            Tied::NotTied => 0,
+        }
+    }
+
     fn from_api(api: &ApiPlayer, tied: Tied) -> Self {
         let status: PlayerStatus = PlayerStatus::from(api);
         Self {
@@ -114,6 +131,7 @@ impl PlayerScore {
                 .iter()
                 .filter_map(|s| s.parse::<u8>().ok())
                 .collect(),
+            holes: holes_played(&api.hole_scores, api.pars.as_deref()),
             placement: api.running_place.unwrap_or(0),
             started: status,
             division: api.division,
@@ -167,74 +185,6 @@ impl PlayerScore {
             })
         } else {
             None
-        }
-    }
-
-    pub(crate) async fn get_user_fantasy_score(
-        &self,
-        db: &impl ConnectionTrait,
-        fantasy_tournament_id: u32,
-        competition_id: u32,
-        scoring: &Scoring,
-    ) -> Result<Option<UserScore>, GenericError> {
-        let competition_level: CompetitionLevel = if let Some(competition) =
-            entity::competition::Entity::find()
-                .filter(entity::competition::Column::Id.eq(competition_id as i32))
-                .one(db)
-                .await
-                .map_err(|_| GenericError::UnknownError("Unable to find competition"))?
-        {
-            competition.level.into()
-        } else {
-            return Err(GenericError::NotFound("Competition not found"));
-        };
-        let placement = u32::from(self.placement);
-        let tied_with = match self.tied {
-            Tied::Tied(others) => others as u32,
-            Tied::NotTied => 0,
-        };
-        let score = scoring.points(placement, tied_with, &competition_level);
-        if let Ok(Some((user, benched, slot, division))) = self.get_user(db, fantasy_tournament_id).await {
-            Ok(Some(UserScore {
-                user: user.id,
-                score,
-                competition_id,
-                pdga_num: self.pdga_number,
-                fantasy_tournament_id,
-                placement,
-                tied_with,
-                benched,
-                slot,
-                division,
-            }))
-        } else {
-            Ok(None)
-        }
-    }
-
-    /// Returns user and if the player is benched and slot number
-    async fn get_user(
-        &self,
-        db: &impl ConnectionTrait,
-        fantasy_id: u32,
-    ) -> Result<Option<(user::Model, bool, u8, Division)>, GenericError> {
-        if let Some(pick) = FantasyPick::find()
-            .filter(
-                fantasy_pick::Column::Player
-                    .eq(self.pdga_number)
-                    .and(fantasy_pick::Column::FantasyTournamentId.eq(fantasy_id)),
-            )
-            .one(db)
-            .await
-            .map_err(|_| GenericError::UnknownError("Pick not found due to unknown database error"))?
-        {
-            pick.find_related(User)
-                .one(db)
-                .await
-                .map_err(|_| GenericError::UnknownError("User not found due to unknown database error"))
-                .map(|u| u.map(|u| (u, pick.benched, pick.pick_number as u8, pick.division.into())))
-        } else {
-            Ok(None)
         }
     }
 }

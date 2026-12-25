@@ -144,6 +144,8 @@ pub async fn create(db: &DatabaseConnection, main_id: i32, new: CreateTournament
         shared_slots: Set(new.shared_slots),
         scoring: Set(main.scoring),
         parent_id: Set(Some(main_id)),
+        rules: Set(main.rules),
+        ..Default::default()
     }
     .insert(&txn)
     .await

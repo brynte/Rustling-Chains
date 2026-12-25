@@ -1,5 +1,6 @@
 //! What the server sends and takes (see `service/src/dto`).
 
+use crate::league::{Named, Rules};
 use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -119,6 +120,49 @@ pub struct Scoring {
     pub places: Vec<u32>,
     /// In percent.
     pub levels: BTreeMap<Level, u32>,
+    /// None when only the placement gives points.
+    #[serde(default)]
+    pub holes: Option<HolePoints>,
+}
+
+impl Scoring {
+    /// Whether the places and tiers are the same.
+    pub fn same_places(&self, other: &Self) -> bool {
+        self.places == other.places && self.levels == other.levels
+    }
+}
+
+/// Points for the holes, beside those for the placement.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HolePoints {
+    pub ace: i32,
+    pub albatross: i32,
+    pub eagle: i32,
+    pub birdie: i32,
+    pub par: i32,
+    pub bogey: i32,
+    pub double_bogey: i32,
+    pub worse: i32,
+    pub clean_round: i32,
+    pub streak: i32,
+}
+
+impl Default for HolePoints {
+    /// As in DGPT's own fantasy game.
+    fn default() -> Self {
+        Self {
+            ace: 15,
+            albatross: 24,
+            eagle: 8,
+            birdie: 3,
+            par: 0,
+            bogey: -2,
+            double_bogey: -4,
+            worse: -5,
+            clean_round: 5,
+            streak: 3,
+        }
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -373,6 +417,7 @@ pub struct LatestChange {
     pub at: DateTime<FixedOffset>,
     pub competition_id: i32,
     pub user_id: i32,
+    pub pdga_number: i32,
     pub player: String,
     pub before: i32,
     pub after: i32,
@@ -393,6 +438,10 @@ pub enum ExchangeWindow {
     Closed,
     /// No competition is planned or finished yet.
     NotScheduled,
+    /// There are no windows: free players are won by bids.
+    Bids {
+        decided_next: Option<DateTime<Utc>>,
+    },
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -733,12 +782,17 @@ pub struct TournamentStatus {
     pub running: Option<String>,
     pub next: Option<NextCompetition>,
     pub missing: Vec<Missing>,
+    /// Those in the roster who are not registered for the next competition.
+    pub not_playing: Vec<Named>,
+    pub rules: Rules,
 }
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Notification {
     pub id: i32,
     pub tournament_id: i32,
+    /// What it is about, within the tournament's address.
+    pub page: String,
     pub title: String,
     pub body: String,
     pub created_at: DateTime<FixedOffset>,
@@ -758,6 +812,9 @@ pub struct MailSettings {
     pub window: bool,
     pub roster: bool,
     pub draft: bool,
+    /// Bids and trades.
+    pub deals: bool,
+    pub report: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1057,6 +1057,7 @@ pub async fn set_score(db: &DatabaseConnection, tournament_id: i32, new: SetScor
             manual: Set(true),
             placement: Set(None),
             tied_with: Set(None),
+            multiplier: NotSet,
         }
         .insert(&txn)
         .await

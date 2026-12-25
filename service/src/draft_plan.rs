@@ -44,6 +44,12 @@ pub struct Plan {
     problem: Option<String>,
 }
 
+impl Plan {
+    pub(crate) fn starts_at(&self) -> DateTime<Utc> {
+        self.starts_at
+    }
+}
+
 /// What the rest of the app shows about a draft that will start.
 #[derive(Serialize, JsonSchema, Debug)]
 pub struct DraftSoon {

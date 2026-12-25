@@ -3,7 +3,6 @@ use crate::error::UserError;
 use crate::error::{GenericError, TournamentError};
 use dto::{FantasyPick, FantasyPicks};
 use itertools::Itertools;
-use rocket::fs::NamedFile;
 use rocket::serde::json::Json;
 use rocket::State;
 use rocket_okapi::openapi;
@@ -12,9 +11,6 @@ use service::dto::Division;
 use service::dto::UserDataCombination;
 use service::{dto, make_dto_user_attribute, SimpleFantasyTournament};
 use std::collections::HashMap;
-use tokio::fs::File;
-use tokio::io::AsyncWriteExt;
-use uuid::Uuid;
 #[openapi(tag = "Fantasy Tournament")]
 #[get("/my-tournaments")]
 pub(crate) async fn see_tournaments(
@@ -183,55 +179,16 @@ pub(crate) async fn get_max_picks(
 }
 
 #[openapi(tag = "Fantasy Tournament")]
-#[get("/fantasy-tournament/<tournament_id>/competitions")]
+#[get("/fantasy-tournament/<tournament_id>/competitions?<past>")]
 pub(crate) async fn get_competitions(
     db: &State<DatabaseConnection>,
     tournament_id: i32,
+    past: Option<bool>,
 ) -> Result<Json<Vec<dto::Competition>>, GenericError> {
     Ok(Json(
-        dto::Competition::all_in_fantasy_tournament(db.inner(), tournament_id).await?,
+        dto::Competition::all_in_fantasy_tournament(db.inner(), tournament_id, past.unwrap_or(false)).await?,
     ))
 }
-#[openapi(tag = "Player")]
-#[get("/player/<pdga_number>/image")]
-pub(crate) async fn proxy_image(
-    db: &State<DatabaseConnection>,
-    pdga_number: i32,
-) -> Result<NamedFile, GenericError> {
-    // Create a client
-    // Send a GET request
-    let url = service::get_player_image_path(db, pdga_number)
-        .await?
-        .ok_or(GenericError::NotFound("Player does not have an image"))?;
-    let client = reqwest::Client::new();
-    if let Ok(response) = client.get(url).send().await {
-        if let Ok(bytes) = response.bytes().await {
-            let unique_id = Uuid::new_v4();
-            let file_path = format!("/tmp/{}_tmp_chains.jpg", unique_id);
-            let mut temp_file = File::create(&file_path).await.expect("create file failed");
-            // Write the bytes to a temporary file§
-            temp_file.write_all(&bytes).await.expect("write to file failed");
-            // Return the image file
-            match NamedFile::open(&file_path).await {
-                Ok(file) => {
-                    tokio::fs::remove_file(&file_path)
-                        .await
-                        .expect("remove file failed");
-                    Ok(file)
-                }
-                Err(e) => {
-                    error!("Error opening file: {}", e);
-                    Err(GenericError::UnknownError("Internal server error"))
-                }
-            }
-        } else {
-            Err(GenericError::UnknownError("Internal server error"))
-        }
-    } else {
-        Err(GenericError::UnknownError("Internal server error"))
-    }
-}
-
 #[openapi(tag = "Fantasy Tournament")]
 #[get("/fantasy-tournament/<tournament_id>/competition/<competition_id>/scores")]
 pub(crate) async fn get_competition_scores(

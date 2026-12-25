@@ -26,6 +26,9 @@ pub struct ApiPlayer {
     #[serde(rename = "RoundScore", deserialize_with = "flexible_number")]
     pub throws: u8,
     pub hole_scores: Vec<String>,
+    /// With commas between, for more holes than there may be
+    #[serde(default)]
+    pub pars: Option<String>,
 }
 
 mod serde_things {

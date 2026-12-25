@@ -37,9 +37,24 @@ pub enum ExchangeWindowStatus {
     Closed,
     /// Nothing decides a window yet: no competition is planned or finished
     NotScheduled,
+    /// There are no windows: free players are won by bids
+    Bids {
+        decided_next: Option<chrono::DateTime<chrono::Utc>>,
+    },
 }
 impl ExchangeWindowStatus {
     pub async fn new(db: &impl ConnectionTrait, user_id: u32, tournament: u32) -> Result<Self, GenericError> {
+        if let Some(bids) = crate::rules::show(db, tournament as i32).await?.bids {
+            return Ok(
+                if super::exchange_windows::any_competitions_running(db, tournament as i32).await? {
+                    Self::Closed
+                } else {
+                    Self::Bids {
+                        decided_next: crate::bids::next_time(&bids),
+                    }
+                },
+            );
+        }
         let allowed_to_exchange =
             super::exchange_windows::is_user_allowed_to_exchange(db, user_id as i32, tournament as i32)
                 .await?;
@@ -102,8 +117,9 @@ impl Competition {
     pub async fn all_in_fantasy_tournament(
         db: &impl ConnectionTrait,
         tournament_id: i32,
+        past: bool,
     ) -> Result<Vec<Self>, GenericError> {
-        Ok(super::get_competitions_in_fantasy_tournament(db, tournament_id)
+        Ok(super::get_competitions_in_fantasy_tournament(db, tournament_id, past)
             .await?
             .into_iter()
             .sorted_by(|a, b| a.start_date.cmp(&b.start_date))
@@ -137,10 +153,10 @@ pub struct UserScore {
     pub fantasy_tournament_id: u32,
     pub placement: u32,
     pub tied_with: u32,
-    // Required for later filtering of scores
-    pub benched: bool,
-    pub slot: u8,
-    pub division: Division,
+    /// In percent
+    pub multiplier: i32,
+    /// False for those on the bench, unless they fill in
+    pub counts: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]
