@@ -58,7 +58,7 @@ impl ExchangeWindowStatus {
                     window_opens_at: last.map_or(time, |last| time.min(last)),
                 })
             } else if let Some(time) =
-                // Before the first competition everyone may trade from the evening before it
+                // Without a draft everyone may trade from the evening before the first competition
                 super::exchange_windows::last_window_opens_at(db, tournament as i32).await?
             {
                 Ok(Self::AllowedToReorder {

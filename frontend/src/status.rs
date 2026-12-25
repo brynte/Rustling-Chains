@@ -55,10 +55,15 @@ fn describe(status: &TournamentStatus) -> Panel {
         }
         ExchangeWindow::AllowedToReorder { window_opens_at } => {
             let opens = window_opens_at.to_utc();
-            let mut text = format!(
-                "It opens {}. Until then you can only change the order of your picks.",
-                local(opens)
-            );
+            let when = if status.opens_after_draft {
+                format!(
+                    "It opens when the draft is done, or at the latest {}.",
+                    local(opens)
+                )
+            } else {
+                format!("It opens {}.", local(opens))
+            };
+            let mut text = format!("{when} Until then you can only change the order of your picks.");
             if let Some(next) = next {
                 text += &format!(
                     " Next competition: {}, {}.",
@@ -86,7 +91,12 @@ fn describe(status: &TournamentStatus) -> Panel {
             color: theme::INFO,
             title: "No trading window yet".into(),
             until: None,
-            text: "It is set by the competitions, and none is planned.".into(),
+            text: if status.opens_after_draft {
+                "It opens when the draft is done."
+            } else {
+                "It is set by the competitions, and none is planned."
+            }
+            .into(),
         },
     }
 }
@@ -164,11 +174,19 @@ pub fn warning(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>, butto
             format!("You have {slots}. Fill them before the next competition.")
         }
         (ExchangeWindow::AllowedToReorder { window_opens_at }, _) => format!(
-            "You have {slots}. You can fill them from {}.",
+            "You have {slots}. You can fill them {}from {}.",
+            if status.opens_after_draft {
+                "in a draft, or "
+            } else {
+                ""
+            },
             local(window_opens_at.to_utc())
         ),
         (ExchangeWindow::Closed, _) => {
             format!("You have {slots}. You can fill them when the competition is over.")
+        }
+        (ExchangeWindow::NotScheduled, _) if status.opens_after_draft => {
+            format!("You have {slots}. You can fill them in a draft.")
         }
         (ExchangeWindow::NotScheduled, _) => {
             format!("You have {slots}. You can fill them when a trading window opens.")
@@ -295,6 +313,7 @@ mod tests {
                 member: true,
                 draft: None,
                 window: ExchangeWindow::AllowedToExchange,
+                opens_after_draft: false,
                 running: None,
                 next: Some(NextCompetition {
                     name: "Open".into(),

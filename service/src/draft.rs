@@ -102,6 +102,25 @@ async fn going_on(db: &impl ConnectionTrait, id: i32) -> Result<Option<draft::Mo
     Ok(d.subs.iter().any(|r| r.tournament == id).then_some(row))
 }
 
+/// Whether the rosters of this tournament have been filled in a draft: its own,
+/// or its main tournament's.
+pub(crate) async fn is_done(db: &impl ConnectionTrait, id: i32) -> Result<bool> {
+    let main = tournament(db, id).await?.parent_id;
+    for in_tournament in std::iter::once(id).chain(main) {
+        let row = draft::Entity::find_by_id(in_tournament)
+            .one(db)
+            .await
+            .map_err(db_error)?;
+        let Some(row) = row else { continue };
+        let d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
+        let filled = in_tournament == id || d.subs.iter().any(|r| r.tournament == id);
+        if filled && d.status == DraftStatus::Done {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// A sub-tournament must not disappear from its main tournament's draft.
 pub(crate) async fn require_not_in_main(db: &impl ConnectionTrait, id: i32) -> Result<()> {
     if going_on(db, id)

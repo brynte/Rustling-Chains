@@ -41,6 +41,8 @@ pub struct TournamentStatus {
     /// Set while a draft is going on; picks cannot be changed beside it
     draft: Option<DraftNow>,
     window: ExchangeWindowStatus,
+    /// A draft would open the window
+    opens_after_draft: bool,
     /// The competition being played
     running: Option<String>,
     next: Option<NextCompetition>,
@@ -133,6 +135,8 @@ pub async fn of_tournament(
         member,
         draft: crate::draft::now(db, tournament_id, user_id).await?,
         window: ExchangeWindowStatus::new(db, user_id as u32, tournament_id as u32).await?,
+        opens_after_draft: crate::exchange_windows::waits_for_first_competition(db, tournament_id).await?
+            && !crate::draft::is_done(db, tournament_id).await?,
         running: competitions
             .iter()
             .find(|c| c.status == CompetitionStatus::Running)

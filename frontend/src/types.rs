@@ -291,6 +291,12 @@ pub struct CompetitionScores {
     pub total_score: i32,
 }
 
+/// To share with anyone. None until the owner makes one.
+#[derive(Clone, Debug, Deserialize)]
+pub struct InviteLink {
+    pub url: Option<String>,
+}
+
 /// An invitation that was sent by e-mail.
 #[derive(Clone, Debug, Deserialize)]
 pub struct Invitation {
@@ -639,6 +645,8 @@ pub struct TournamentStatus {
     /// Set while a draft is going on.
     pub draft: Option<DraftNow>,
     pub window: ExchangeWindow,
+    /// A draft would open the window.
+    pub opens_after_draft: bool,
     pub running: Option<String>,
     pub next: Option<NextCompetition>,
     pub missing: Vec<Missing>,

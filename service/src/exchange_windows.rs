@@ -39,6 +39,11 @@ pub async fn see_which_users_can_exchange(
 
     let now = chrono::Utc::now();
     let mut users = get_sorted_users(db, tournament.id).await?;
+    if waits_for_first_competition(db, tournament.id).await?
+        && crate::draft::is_done(db, tournament.id).await?
+    {
+        return Ok(users);
+    }
     let mut possible_exchange_window_time = first_exchange_window;
     let mut allowed_users = Vec::new();
     let time_to_allow_all = last_possible_exchange_window_time(db, tournament).await?;
@@ -57,6 +62,18 @@ pub async fn see_which_users_can_exchange(
         possible_exchange_window_time = get_next_exchange_window_time(exchange_time).await;
     }
     Ok(allowed_users)
+}
+
+/// Before it everyone may trade from when the draft is done, or else from the
+/// evening before the competition.
+pub(crate) async fn waits_for_first_competition(
+    db: &impl ConnectionTrait,
+    tournament_id: i32,
+) -> Result<bool, GenericError> {
+    let comps = get_competitions_in_fantasy_tournament(db, tournament_id).await?;
+    Ok(!comps
+        .iter()
+        .any(|c| c.status == CompetitionStatus::Running || c.ended_at.is_some()))
 }
 
 pub async fn has_exchange_begun(db: &impl ConnectionTrait, tournament_id: i32) -> Result<bool, GenericError> {

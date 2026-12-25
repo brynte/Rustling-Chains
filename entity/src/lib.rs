@@ -10,6 +10,7 @@ pub mod fantasy_pick;
 pub mod fantasy_tournament;
 pub mod fantasy_tournament_division;
 pub mod invitation;
+pub mod invite_link;
 pub mod known_player;
 pub mod known_players_read;
 pub mod notification;

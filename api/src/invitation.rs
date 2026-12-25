@@ -1,4 +1,4 @@
-//! Invitations by e-mail.
+//! Invitations by e-mail and by link.
 
 use crate::authenticate::{TournamentAuthentication, UserAuthentication};
 use crate::error::GenericError;
@@ -8,7 +8,7 @@ use rocket::State;
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use rocket_okapi::openapi;
 use sea_orm::DatabaseConnection;
-use service::invitation::{self, Invitation};
+use service::invitation::{self, Invitation, InviteLink};
 
 type Done = Result<&'static str, GenericError>;
 
@@ -55,7 +55,42 @@ pub(crate) async fn withdraw_invitation(
     Ok("Withdrawn")
 }
 
-/// Turns a mailed link into an invitation for the user
+#[openapi(tag = "Fantasy Tournament")]
+#[get("/fantasy-tournament/<fantasy_tournament_id>/invite-link")]
+pub(crate) async fn get_invite_link(
+    auth: TournamentAuthentication,
+    db: &State<DatabaseConnection>,
+    fantasy_tournament_id: i32,
+) -> Result<Json<InviteLink>, GenericError> {
+    auth.assure_ownership()?;
+    Ok(Json(invitation::link(db.inner(), fantasy_tournament_id).await?))
+}
+
+#[openapi(tag = "Fantasy Tournament")]
+#[post("/fantasy-tournament/<fantasy_tournament_id>/invite-link")]
+pub(crate) async fn make_invite_link(
+    auth: TournamentAuthentication,
+    db: &State<DatabaseConnection>,
+    fantasy_tournament_id: i32,
+) -> Done {
+    auth.assure_ownership()?;
+    invitation::make_link(db.inner(), fantasy_tournament_id).await?;
+    Ok("Made")
+}
+
+#[openapi(tag = "Fantasy Tournament")]
+#[delete("/fantasy-tournament/<fantasy_tournament_id>/invite-link")]
+pub(crate) async fn remove_invite_link(
+    auth: TournamentAuthentication,
+    db: &State<DatabaseConnection>,
+    fantasy_tournament_id: i32,
+) -> Done {
+    auth.assure_ownership()?;
+    invitation::remove_link(db.inner(), fantasy_tournament_id).await?;
+    Ok("Removed")
+}
+
+/// Turns a mailed or shared link into an invitation for the user
 #[openapi(tag = "User")]
 #[post("/invitation/<token>")]
 pub(crate) async fn claim_invitation(

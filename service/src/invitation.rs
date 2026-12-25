@@ -1,5 +1,5 @@
-//! Invitations by e-mail, also to those who have no account. Whoever opens the
-//! link and logs in gets an ordinary invitation, whatever address they use.
+//! Invitations by e-mail, also to those who have no account, and a link for the
+//! owner to share. Whoever opens a link and logs in gets an ordinary invitation.
 
 use crate::account::{checked_email, new_token, site, token_hash};
 use crate::admin::{begin, commit, db_error};
@@ -8,7 +8,7 @@ use crate::mail::Mailer;
 use crate::parts;
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use entity::sea_orm_active_enums::FantasyTournamentInvitationStatus;
-use entity::{fantasy_tournament, invitation, user, user_in_fantasy_tournament};
+use entity::{fantasy_tournament, invitation, invite_link, user, user_in_fantasy_tournament};
 use log::error;
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use sea_orm::sea_query::{Expr, Func, OnConflict};
@@ -216,10 +216,61 @@ pub async fn close(db: &impl ConnectionTrait, tournament_id: i32, id: i32) -> Re
     Ok(())
 }
 
-/// Someone who is logged in has opened the link.
+/// The link to share, which works any number of times until it is turned off.
+#[derive(Serialize, JsonSchema)]
+pub struct InviteLink {
+    url: Option<String>,
+}
+
+pub async fn link(db: &impl ConnectionTrait, tournament_id: i32) -> Result<InviteLink> {
+    let found = invite_link::Entity::find_by_id(tournament_id)
+        .one(db)
+        .await
+        .map_err(db_error)?;
+    Ok(InviteLink {
+        url: found.map(|l| format!("{}/#/invite/{}", site(), l.token)),
+    })
+}
+
+/// Makes one if there is none.
+pub async fn make_link(db: &impl ConnectionTrait, tournament_id: i32) -> Result<()> {
+    parts::require_main(db, tournament_id).await?;
+    invite_link::Entity::insert(invite_link::ActiveModel {
+        fantasy_tournament_id: Set(tournament_id),
+        token: Set(new_token()),
+    })
+    .on_conflict(
+        OnConflict::column(invite_link::Column::FantasyTournamentId)
+            .do_nothing()
+            .to_owned(),
+    )
+    .exec_without_returning(db)
+    .await
+    .map_err(db_error)?;
+    Ok(())
+}
+
+pub async fn remove_link(db: &impl ConnectionTrait, tournament_id: i32) -> Result<()> {
+    invite_link::Entity::delete_by_id(tournament_id)
+        .exec(db)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
+
+/// Someone who is logged in has opened a link.
 pub async fn claim(db: &DatabaseConnection, token: &str, user_id: i32) -> Result<()> {
     let gone = GenericError::BadRequest("The invitation has expired or has been used. Ask for a new one");
     let txn = begin(db).await?;
+    let shared = invite_link::Entity::find()
+        .filter(invite_link::Column::Token.eq(token))
+        .one(&txn)
+        .await
+        .map_err(db_error)?;
+    if let Some(shared) = shared {
+        invite_account(&txn, shared.fantasy_tournament_id, user_id).await?;
+        return commit(txn).await;
+    }
     let found = invitation::Entity::find()
         .filter(invitation::Column::TokenHash.eq(token_hash(token)))
         .filter(invitation::Column::Open.eq(true))

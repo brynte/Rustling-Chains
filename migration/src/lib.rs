@@ -20,6 +20,7 @@ mod m20261225_230000_saved_calendar;
 mod m20261225_240000_competition_end_date;
 mod m20261225_250000_score_changes;
 mod m20261225_260000_mailed_invitations;
+mod m20261225_270000_invite_links;
 mod macros;
 
 pub struct Migrator;
@@ -48,6 +49,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_240000_competition_end_date::Migration),
             Box::new(m20261225_250000_score_changes::Migration),
             Box::new(m20261225_260000_mailed_invitations::Migration),
+            Box::new(m20261225_270000_invite_links::Migration),
         ]
     }
 }
