@@ -1,0 +1,428 @@
+//! A participant's picks in one division; the user's own can be changed.
+
+use crate::api::{Load, Submit};
+use crate::theme;
+use crate::tournament::{trading_banner, window_path};
+use crate::types::{Division, ExchangeWindow, Participant, Pick, Picks};
+use crate::widgets::{self, Cx};
+use egui::{RichText, Ui};
+
+pub struct PicksPage {
+    tournament: i32,
+    user: i32,
+    participants: Load<Vec<Participant>>,
+    divisions: Load<Vec<Division>>,
+    max_picks: Load<i32>,
+    window: Load<ExchangeWindow>,
+    division: Option<Division>,
+    picks: Option<Load<Picks>>,
+    /// The picks as edited: each with the text of its number field.
+    draft: Vec<(Pick, String)>,
+    saved: Vec<Pick>,
+    save: Submit,
+    add: Option<(String, Submit)>,
+}
+
+impl PicksPage {
+    pub fn new(cx: &Cx, tournament: i32, user: i32) -> Self {
+        let base = format!("/fantasy-tournament/{tournament}");
+        Self {
+            tournament,
+            user,
+            participants: Load::new(cx.api.get(&format!("{base}/users"))),
+            divisions: Load::new(cx.api.get(&format!("{base}/divisions"))),
+            max_picks: Load::new(cx.api.get(&format!("{base}/max-picks"))),
+            window: Load::new(cx.api.get(&window_path(tournament, user))),
+            division: None,
+            picks: None,
+            draft: Vec::new(),
+            saved: Vec::new(),
+            save: Submit::default(),
+            add: None,
+        }
+    }
+
+    fn path(&self, division: Division) -> String {
+        format!(
+            "/fantasy-tournament/{}/user/{}/picks/div/{}",
+            self.tournament,
+            self.user,
+            division.label()
+        )
+    }
+
+    fn fetch(&mut self, cx: &Cx, division: Division) {
+        let pending = cx.api.get(&self.path(division));
+        match &mut self.picks {
+            Some(picks) if self.division == Some(division) => picks.reload(pending),
+            _ => {
+                self.picks = Some(Load::new(pending));
+                self.draft.clear();
+                self.saved.clear();
+                self.save = Submit::default();
+            }
+        }
+        self.division = Some(division);
+    }
+
+    fn changed(&self) -> bool {
+        self.draft.len() != self.saved.len()
+            || self
+                .draft
+                .iter()
+                .zip(&self.saved)
+                .any(|((d, text), s)| d.slot != s.slot || text.trim() != s.pdga_number.to_string())
+    }
+
+    pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        self.participants.poll(cx.api);
+        self.max_picks.poll(cx.api);
+        self.window.poll(cx.api);
+        if self.divisions.poll(cx.api) {
+            let first = self
+                .divisions
+                .ok()
+                .and_then(|l| l.iter().copied().find(|d| *d != Division::Unknown));
+            if let Some(division) = first {
+                self.fetch(cx, division);
+            }
+        }
+        if self.picks.as_mut().is_some_and(|p| p.poll(cx.api)) {
+            if let Some(p) = self.picks.as_ref().and_then(|p| p.ok()) {
+                self.saved = p.picks.clone();
+                self.saved.sort_by_key(|p| p.slot);
+                self.draft = self
+                    .saved
+                    .iter()
+                    .map(|p| (p.clone(), p.pdga_number.to_string()))
+                    .collect();
+            }
+        }
+        if self.save.poll(cx.api) {
+            cx.toasts.add(ui.ctx(), "Picks saved");
+            if let Some(d) = self.division {
+                self.fetch(cx, d);
+            }
+        }
+
+        let name = self
+            .participants
+            .ok()
+            .and_then(|l| l.iter().find(|p| p.user.id == self.user))
+            .map_or("Picks".to_owned(), |p| {
+                if self.user == cx.me {
+                    "Your picks".to_owned()
+                } else {
+                    format!("Picks by {}", p.user.username)
+                }
+            });
+        ui.heading(name);
+        if self.user == cx.me {
+            if let Some(window) = self.window.ok() {
+                if trading_banner(ui, window) {
+                    self.window
+                        .reload(cx.api.get(&window_path(self.tournament, self.user)));
+                }
+            }
+        }
+
+        let divisions: Vec<Division> = self.divisions.ok().cloned().unwrap_or_default();
+        if let Some(Err(e)) = self.divisions.get() {
+            widgets::error(ui, e);
+        }
+        if divisions.len() > 1 {
+            // Changing division would throw away what was not saved.
+            let locked = self.changed() || self.save.busy();
+            let mut choice = self.division;
+            ui.horizontal(|ui| {
+                for d in divisions.into_iter().filter(|d| *d != Division::Unknown) {
+                    let button = egui::Button::selectable(choice == Some(d), d.label());
+                    if ui
+                        .add_enabled(!locked || choice == Some(d), button)
+                        .on_disabled_hover_text("Save or undo your changes first")
+                        .clicked()
+                    {
+                        choice = Some(d);
+                    }
+                }
+            });
+            if let Some(d) = choice.filter(|_| choice != self.division) {
+                self.fetch(cx, d);
+            }
+        }
+
+        let own = match self.picks.as_ref().map(|p| p.get()) {
+            None | Some(None) => {
+                if self.divisions.get().is_none() || self.picks.is_some() {
+                    ui.spinner();
+                }
+                return;
+            }
+            Some(Some(Err(e))) => return widgets::error(ui, e),
+            Some(Some(Ok(p))) => p.owner,
+        };
+        if self.draft.is_empty() {
+            widgets::muted(ui, "No picks yet.");
+        }
+        // Reordering is allowed when no competition is running.
+        let editable = own
+            && !self.save.busy()
+            && matches!(
+                self.window.ok(),
+                Some(ExchangeWindow::AllowedToExchange | ExchangeWindow::AllowedToReorder { .. })
+            );
+        let can_trade = self.window.ok() == Some(&ExchangeWindow::AllowedToExchange);
+        self.list(ui, cx, own, editable, can_trade);
+        if own {
+            self.buttons(ui, cx, editable, can_trade);
+        }
+        self.add_dialog(ui.ctx(), cx);
+    }
+
+    fn list(&mut self, ui: &mut Ui, cx: &Cx, own: bool, editable: bool, can_trade: bool) {
+        let count = self.draft.len();
+        let mut swap = None;
+        for (i, (pick, text)) in self.draft.iter_mut().enumerate() {
+            egui::Frame::new()
+                .fill(theme::CARD)
+                .corner_radius(8)
+                .inner_margin(egui::Margin::symmetric(12, 8))
+                .show(ui, |ui| {
+                    ui.set_width(ui.available_width());
+                    ui.horizontal(|ui| {
+                        portrait(ui, cx, pick);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if own {
+                                let down = ui.add_enabled(editable && i + 1 < count, egui::Button::new("⏷"));
+                                if down.on_hover_text("Move down").clicked() {
+                                    swap = Some((i, i + 1));
+                                }
+                                let up = ui.add_enabled(editable && i > 0, egui::Button::new("⏶"));
+                                if up.on_hover_text("Move up").clicked() {
+                                    swap = Some((i - 1, i));
+                                }
+                                ui.add_enabled(
+                                    editable && can_trade,
+                                    widgets::field(text).desired_width(70.0),
+                                )
+                                .on_hover_text("PDGA number");
+                            }
+                            ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                let same = text.trim() == pick.pdga_number.to_string();
+                                let name = match &pick.name {
+                                    _ if !same => "New player (save to see the name)",
+                                    Some(name) => name,
+                                    None => "Unknown player",
+                                };
+                                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                                let mut under = format!("Slot {}", pick.slot);
+                                if !own {
+                                    under += &format!(" · PDGA #{}", pick.pdga_number);
+                                }
+                                if pick.benched {
+                                    under += " · Bench";
+                                }
+                                ui.add(
+                                    egui::Label::new(RichText::new(under).small().color(theme::MUTED))
+                                        .truncate(),
+                                );
+                            });
+                        });
+                    });
+                });
+        }
+        if let Some((a, b)) = swap {
+            swap_players(&mut self.draft, a, b);
+        }
+    }
+
+    fn buttons(&mut self, ui: &mut Ui, cx: &Cx, editable: bool, can_trade: bool) {
+        let changed = self.changed();
+        let numbers: Option<Vec<i32>> = self.draft.iter().map(|(_, t)| t.trim().parse().ok()).collect();
+        let problem = match &numbers {
+            None => Some("Every PDGA number must be digits only"),
+            Some(n) if has_duplicates(n) => Some("The same player is picked twice"),
+            _ => None,
+        };
+        if let Some(p) = problem {
+            widgets::error(ui, p);
+        }
+        if let Some(e) = &self.save.error {
+            widgets::error(ui, e);
+        }
+        ui.horizontal_wrapped(|ui| {
+            let save = ui.add_enabled(
+                editable && changed && problem.is_none(),
+                widgets::primary_button("Save picks"),
+            );
+            if let (true, Some(numbers), Some(division)) = (save.clicked(), &numbers, self.division) {
+                let picks: Vec<Pick> = self
+                    .draft
+                    .iter()
+                    .zip(numbers)
+                    .map(|((p, _), n)| Pick {
+                        pdga_number: *n,
+                        name: None,
+                        ..p.clone()
+                    })
+                    .collect();
+                self.save.start(cx.api.post(&self.path(division), Some(&picks)));
+            }
+            if ui
+                .add_enabled(editable && changed, egui::Button::new("Undo"))
+                .clicked()
+            {
+                self.draft = self
+                    .saved
+                    .iter()
+                    .map(|p| (p.clone(), p.pdga_number.to_string()))
+                    .collect();
+                self.save.error = None;
+            }
+            let max = self.max_picks.ok().copied().unwrap_or(0);
+            let room = (self.draft.len() as i32) < max;
+            if ui
+                .add_enabled(
+                    editable && can_trade && room && !changed,
+                    egui::Button::new("Add pick"),
+                )
+                .clicked()
+            {
+                self.add = Some(Default::default());
+            }
+            if self.save.busy() {
+                ui.spinner();
+            }
+            widgets::muted(ui, &format!("{} of {max} picks", self.draft.len()));
+        });
+    }
+
+    fn add_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
+        let (Some((number, submit)), Some(division)) = (&mut self.add, self.division) else {
+            return;
+        };
+        if submit.poll(cx.api) {
+            cx.toasts.add(ctx, "Pick added");
+            self.add = None;
+            self.fetch(cx, division);
+            return;
+        }
+        let ((send, cancel), close) = widgets::dialog(ctx, "Add pick", |ui| {
+            ui.label(format!("PDGA number of the {} player", division.label()));
+            let field = ui.add(widgets::field(number).desired_width(f32::INFINITY));
+            if number.is_empty() && ui.memory(|m| m.focused().is_none()) {
+                field.request_focus();
+            }
+            // Read after the field, which may get digits and Enter in one frame.
+            let parsed = number.trim().parse::<i32>().ok();
+            let taken = parsed.is_some_and(|n| self.saved.iter().any(|p| p.pdga_number == n));
+            if parsed.is_none() && !number.trim().is_empty() {
+                widgets::error(ui, "Only digits, please");
+            }
+            if taken {
+                widgets::error(ui, "You have already picked this player");
+            }
+            if let Some(e) = &submit.error {
+                let not_found = "No such player. Players are known once a competition they play in is added.";
+                widgets::error(ui, if e == "Not found" { not_found } else { e });
+            }
+            let ready = parsed.is_some() && !taken;
+            let (ok, cancel) = widgets::dialog_buttons(ui, "Add", ready, submit.busy());
+            (
+                ok || (ready && !submit.busy() && widgets::entered(ui, &field)),
+                cancel,
+            )
+        });
+        if let (true, Ok(n)) = (send, number.trim().parse::<i32>()) {
+            let slot = free_slot(&self.saved);
+            let path = format!(
+                "/fantasy-tournament/{}/user/{}/picks/div/{}/{slot}/{n}",
+                self.tournament,
+                self.user,
+                division.label()
+            );
+            submit.start(cx.api.put(&path));
+        } else if (cancel || close) && !submit.busy() {
+            self.add = None;
+        }
+    }
+}
+
+/// Moves two players between their slots; the slots (and the bench) stay put.
+fn swap_players(draft: &mut [(Pick, String)], a: usize, b: usize) {
+    draft.swap(a, b);
+    let (slot, benched) = (draft[a].0.slot, draft[a].0.benched);
+    draft[a].0.slot = draft[b].0.slot;
+    draft[a].0.benched = draft[b].0.benched;
+    draft[b].0.slot = slot;
+    draft[b].0.benched = benched;
+}
+
+fn has_duplicates(numbers: &[i32]) -> bool {
+    numbers.iter().enumerate().any(|(i, n)| numbers[..i].contains(n))
+}
+
+/// The lowest slot without a pick.
+fn free_slot(picks: &[Pick]) -> i32 {
+    (1..).find(|s| picks.iter().all(|p| p.slot != *s)).unwrap_or(1)
+}
+
+/// The player's picture from PDGA, or the slot number when there is none.
+fn portrait(ui: &mut Ui, cx: &Cx, pick: &Pick) {
+    let size = egui::vec2(44.0, 44.0);
+    let (rect, _) = ui.allocate_exact_size(size, egui::Sense::hover());
+    let image = egui::Image::new(cx.api.url(&format!("/player/{}/image", pick.pdga_number)))
+        .corner_radius(22)
+        .show_loading_spinner(false);
+    let ready = matches!(
+        image.load_for_size(ui.ctx(), size),
+        Ok(egui::load::TexturePoll::Ready { .. })
+    );
+    if ready {
+        image.paint_at(ui, rect);
+    } else {
+        ui.painter()
+            .circle_filled(rect.center(), 22.0, egui::Color32::from_rgb(64, 54, 42));
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            pick.slot,
+            egui::FontId::proportional(18.0),
+            theme::MUTED,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn pick(slot: i32, pdga_number: i32, benched: bool) -> Pick {
+        Pick {
+            slot,
+            pdga_number,
+            name: None,
+            benched,
+        }
+    }
+
+    #[test]
+    fn swapping_keeps_slots_in_order() {
+        let mut d = vec![
+            (pick(1, 10, false), "10".into()),
+            (pick(2, 20, true), "20".into()),
+        ];
+        swap_players(&mut d, 0, 1);
+        assert_eq!(d[0].0, pick(1, 20, false));
+        assert_eq!(d[1].0, pick(2, 10, true));
+    }
+
+    #[test]
+    fn slots_and_duplicates() {
+        assert_eq!(free_slot(&[]), 1);
+        assert_eq!(free_slot(&[pick(1, 1, false), pick(3, 3, false)]), 2);
+        assert!(has_duplicates(&[1, 2, 1]));
+        assert!(!has_duplicates(&[1, 2, 3]));
+    }
+}

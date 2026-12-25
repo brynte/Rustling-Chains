@@ -1,0 +1,11 @@
+[build]
+target = "index.html"
+dist = "dist"
+
+[serve]
+addresses = ["127.0.0.1"]
+port = 8081
+
+# Development: forward the API to the server on 8000.
+[[proxy]]
+backend = "http://127.0.0.1:8000/api/"

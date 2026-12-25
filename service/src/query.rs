@@ -75,7 +75,7 @@ pub async fn get_player_image_path(
 }
 
 pub async fn player_exists(db: &impl ConnectionTrait, player_id: i32) -> bool {
-    Player::find_by_id(player_id).one(db).await.is_ok()
+    matches!(Player::find_by_id(player_id).one(db).await, Ok(Some(_)))
 }
 
 pub async fn get_player_division_in_competition(
@@ -117,6 +117,15 @@ pub async fn get_users_fantasy_tournaments(
     user: &user::Model,
 ) -> Result<Vec<SimpleFantasyTournament>, GenericError> {
     if user.admin {
+        // An admin sees every tournament, but must still be able to answer their own invitations
+        let invitations = user
+            .find_related(user_in_fantasy_tournament::Entity)
+            .all(db)
+            .await
+            .map_err(|e| {
+                error!("Error while getting tournaments: {:#?}", e);
+                GenericError::UnknownError("Unknown error while getting tournaments")
+            })?;
         let a = fantasy_tournament::Entity::find()
             .all(db)
             .await
@@ -128,7 +137,11 @@ pub async fn get_users_fantasy_tournaments(
             .map(|t| SimpleFantasyTournament {
                 id: t.id,
                 name: t.name.to_string(),
-                invitation_status: InvitationStatus::Accepted,
+                invitation_status: invitations
+                    .iter()
+                    .find(|i| i.fantasy_tournament_id == t.id)
+                    .map(|i| i.invitation_status.clone().into())
+                    .unwrap_or(InvitationStatus::Accepted),
                 owner_id: t.owner,
             })
             .collect();

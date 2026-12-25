@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Fantasy disc golf">
+  <meta name="theme-color" content="#1a1611">
+  <title>Rustling Chains</title>
+  <link data-trunk rel="icon" type="image/png" href="favicon.png" />
+  <link data-trunk rel="copy-file" href="icon-192.png" />
+  <link rel="apple-touch-icon" href="/icon-192.png" />
+  <link data-trunk rel="rust" data-bin="rustling_chains" data-wasm-opt="0" />
+  <style>
+    /* The same colours as src/theme.rs */
+    html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #1a1611; }
+    body { font: 15px -apple-system, "Segoe UI", Roboto, sans-serif; color: #ece4d8; }
+    canvas { width: 100%; height: 100%; display: block; }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #a99c89; }
+    /* A real form over the canvas, so password managers can see and fill it. */
+    #login-form { position: fixed; top: 120px; left: 50%; transform: translateX(-50%);
+      box-sizing: border-box; width: min(340px, calc(100vw - 32px)); padding: 24px;
+      display: flex; flex-direction: column; gap: 14px;
+      background: #26201a; border: 1px solid #40362a; border-radius: 12px; }
+    #login-form[hidden], #loading[hidden] { display: none; }
+    #login-form h1 { margin: 0; font-size: 20px; font-weight: 600; color: #ff9400; }
+    #login-form label { display: flex; flex-direction: column; gap: 5px; color: #a99c89; }
+    #login-form input { padding: 10px; border: 1px solid #40362a; border-radius: 7px;
+      background: #14110d; color: #ece4d8; font: inherit; font-size: 16px; }
+    #login-form input:focus-visible, #login-form button:focus-visible { outline: 2px solid #ff9400; outline-offset: 1px; }
+    #login-form .buttons { display: flex; gap: 10px; }
+    #login-form button { flex: 1; padding: 11px; border: 0; border-radius: 7px; font: inherit;
+      font-weight: 600; cursor: pointer; background: #ff9400; color: #1a1611; }
+    #login-form button[value=register] { background: #40362a; color: #ece4d8; }
+    #login-form :disabled { opacity: .6; cursor: default; }
+    #login-form p { margin: 0; color: #ff8a80; }
+    #login-form p:empty { display: none; }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+  <div id="loading">Loading…</div>
+  <form id="login-form" method="post" action="" autocomplete="on" hidden>
+    <h1>Rustling Chains</h1>
+    <label>Username
+      <input name="username" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </label>
+    <label>Password
+      <input name="password" type="password" autocomplete="current-password" required>
+    </label>
+    <div class="buttons">
+      <button type="submit" value="login">Log in</button>
+      <button type="submit" value="register">Register</button>
+    </div>
+    <p role="alert"></p>
+  </form>
+</body>
+</html>

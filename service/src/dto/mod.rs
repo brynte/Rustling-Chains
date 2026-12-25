@@ -35,6 +35,8 @@ pub enum ExchangeWindowStatus {
         window_opens_at: chrono::DateTime<FixedOffset>,
     },
     Closed,
+    /// Nothing decides a window yet: no competition is planned or finished
+    NotScheduled,
 }
 impl ExchangeWindowStatus {
     pub async fn new(db: &impl ConnectionTrait, user_id: u32, tournament: u32) -> Result<Self, GenericError> {
@@ -53,8 +55,15 @@ impl ExchangeWindowStatus {
                 Ok(Self::AllowedToReorder {
                     window_opens_at: time,
                 })
+            } else if let Some(time) =
+                // Before the first competition everyone may trade from the evening before it
+                super::exchange_windows::last_window_opens_at(db, tournament as i32).await?
+            {
+                Ok(Self::AllowedToReorder {
+                    window_opens_at: time,
+                })
             } else {
-                unreachable!()
+                Ok(Self::NotScheduled)
             }
         } else {
             Ok(Self::Closed)

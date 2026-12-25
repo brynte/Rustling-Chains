@@ -1,0 +1,50 @@
+//! The Rustling Chains web app: fantasy disc golf in egui.
+// The app only runs in a browser; natively this crate is built for its tests.
+#![cfg_attr(not(target_arch = "wasm32"), allow(dead_code))]
+
+mod api;
+mod app;
+mod login_form;
+mod picks;
+mod route;
+mod scores;
+mod theme;
+mod tournament;
+mod tournaments;
+mod types;
+mod widgets;
+
+#[cfg(not(target_arch = "wasm32"))]
+fn main() {
+    eprintln!("This is a web app: run `trunk serve` in this folder.");
+}
+
+#[cfg(target_arch = "wasm32")]
+fn main() {
+    use eframe::wasm_bindgen::JsCast as _;
+    eframe::WebLogger::init(log::LevelFilter::Info).ok();
+    wasm_bindgen_futures::spawn_local(async {
+        let document = web_sys::window().and_then(|w| w.document()).expect("no document");
+        let canvas = document
+            .get_element_by_id("canvas")
+            .expect("no canvas")
+            .dyn_into::<web_sys::HtmlCanvasElement>()
+            .expect("not a canvas");
+        let started = eframe::WebRunner::new()
+            .start(
+                canvas,
+                eframe::WebOptions::default(),
+                Box::new(|cc| Ok(Box::new(app::App::new(cc)))),
+            )
+            .await;
+        if let Some(loading) = document.get_element_by_id("loading") {
+            match started {
+                Ok(()) => loading.remove(),
+                Err(e) => {
+                    log::error!("{e:?}");
+                    loading.set_text_content(Some("This browser cannot show the app (WebGL is needed)."));
+                }
+            }
+        }
+    });
+}

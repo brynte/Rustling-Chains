@@ -1,0 +1,177 @@
+//! What the server sends and takes (see `service/src/dto`).
+
+use chrono::{DateTime, FixedOffset, NaiveDate};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Division {
+    #[serde(rename = "MPO")]
+    Mpo,
+    #[serde(rename = "FPO")]
+    Fpo,
+    #[serde(other)]
+    Unknown,
+}
+
+impl Division {
+    pub const ALL: [Self; 2] = [Self::Mpo, Self::Fpo];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Mpo => "MPO",
+            Self::Fpo => "FPO",
+            Self::Unknown => "Unknown",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+pub enum InvitationStatus {
+    Accepted,
+    Pending,
+    Declined,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Tournament {
+    pub id: i32,
+    pub name: String,
+    pub owner_id: i32,
+    pub invitation_status: InvitationStatus,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CreateTournament {
+    pub name: String,
+    pub max_picks_per_user: i32,
+    pub divisions: Vec<Division>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct User {
+    pub id: i32,
+    pub username: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Participant {
+    pub user: User,
+    pub score: i32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Level {
+    Major,
+    Playoff,
+    ElitePlus,
+    Elite,
+    Silver,
+}
+
+impl Level {
+    pub const ALL: [Self; 5] = [
+        Self::Major,
+        Self::Playoff,
+        Self::ElitePlus,
+        Self::Elite,
+        Self::Silver,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Major => "Major",
+            Self::Playoff => "Playoff",
+            Self::ElitePlus => "Elite+",
+            Self::Elite => "Elite",
+            Self::Silver => "Silver",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Competition {
+    pub name: String,
+    pub competition_id: i32,
+    pub level: Level,
+    pub start_date: NaiveDate,
+}
+
+#[derive(Debug, Serialize)]
+pub struct AddCompetition {
+    pub competition_id: u32,
+    pub level: Level,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Pick {
+    pub slot: i32,
+    pub pdga_number: i32,
+    pub name: Option<String>,
+    #[serde(default)]
+    pub benched: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Picks {
+    pub picks: Vec<Pick>,
+    pub owner: bool,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Player {
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct PlayerScore {
+    pub player: Player,
+    pub score: i32,
+    pub placement: u32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct CompetitionScores {
+    pub scores: Vec<PlayerScore>,
+    pub total_score: i32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct UserScores {
+    pub user: User,
+    pub competition_scores: CompetitionScores,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+pub enum ExchangeWindow {
+    AllowedToExchange,
+    AllowedToReorder {
+        window_opens_at: DateTime<FixedOffset>,
+    },
+    Closed,
+    /// No competition is planned or finished yet.
+    NotScheduled,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_what_the_server_sends() {
+        let w: ExchangeWindow =
+            serde_json::from_str(r#"{"AllowedToReorder":{"window_opens_at":"2024-07-01T08:00:00+02:00"}}"#)
+                .unwrap();
+        assert!(matches!(w, ExchangeWindow::AllowedToReorder { .. }));
+        assert_eq!(
+            serde_json::from_str::<ExchangeWindow>(r#""Closed""#).unwrap(),
+            ExchangeWindow::Closed
+        );
+        let s: UserScores = serde_json::from_str(
+            r#"{"user":{"id":1,"username":"a"},"competition_scores":{"scores":[{"player":{"name":"P","id":7},"score":100,"placement":1}],"total_score":100}}"#,
+        )
+        .unwrap();
+        assert_eq!(s.competition_scores.total_score, 100);
+        let d: Vec<Division> = serde_json::from_str(r#"["MPO","FPO","XYZ"]"#).unwrap();
+        assert_eq!(d, [Division::Mpo, Division::Fpo, Division::Unknown]);
+    }
+}

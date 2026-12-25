@@ -22,7 +22,7 @@ if [ ! -f .env ]; then
   createdb -O rustlingchains rustlingchains
   cat > .env.tmp <<ENV
 DATABASE_URL=postgres://rustlingchains:$PW@127.0.0.1:5432/rustlingchains
-FLUTTER_PATH=/home/brynte/rustlingchains/web
+FRONTEND_PATH=/home/brynte/rustlingchains/web
 ROCKET_ADDRESS=127.0.0.1
 ROCKET_PORT=8110
 ROCKET_SECRET_KEY=$(head -c 32 /dev/urandom | base64)
@@ -30,6 +30,9 @@ ENV
   mv .env.tmp .env
   echo "Skapade databasen rustlingchains och .env."
 fi
+
+# Variabeln hette FLUTTER_PATH när klienten var skriven i Flutter.
+sed -i "s/^FLUTTER_PATH=/FRONTEND_PATH=/" .env
 
 rm -rf old
 mkdir old

@@ -95,6 +95,17 @@ async fn get_first_exchange_window_time(
     }
 }
 
+/// When everyone may trade before the next planned competition, if there is one
+pub async fn last_window_opens_at(
+    db: &impl ConnectionTrait,
+    tournament_id: i32,
+) -> Result<Option<DateTime<FixedOffset>>, GenericError> {
+    let tournament = get_fantasy_tournament_model(db, tournament_id)
+        .await?
+        .ok_or(GenericError::NotFound("Tournament not found"))?;
+    last_possible_exchange_window_time(db, &tournament).await
+}
+
 async fn last_possible_exchange_window_time(
     db: &impl ConnectionTrait,
     tournament: &entity::fantasy_tournament::Model,

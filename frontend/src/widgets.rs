@@ -1,0 +1,164 @@
+//! Pieces shared by the pages.
+
+use crate::api::{Api, Load};
+use crate::route::Route;
+use crate::theme;
+use egui::{Color32, RichText, Ui};
+
+/// What a page needs from the app while it is drawn.
+pub struct Cx<'a> {
+    pub api: &'a Api,
+    /// The id of the logged in user.
+    pub me: i32,
+    pub go: &'a mut Option<Route>,
+    pub toasts: &'a mut Toasts,
+}
+
+/// Short messages at the bottom that go away by themselves.
+#[derive(Default)]
+pub struct Toasts(Vec<(String, f64)>);
+
+impl Toasts {
+    pub fn add(&mut self, ctx: &egui::Context, text: impl Into<String>) {
+        self.0.push((text.into(), ctx.input(|i| i.time) + 4.0));
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context) {
+        let now = ctx.input(|i| i.time);
+        self.0.retain(|(_, until)| *until > now);
+        if self.0.is_empty() {
+            return;
+        }
+        egui::Area::new(egui::Id::new("toasts"))
+            .order(egui::Order::Foreground)
+            .interactable(false)
+            .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -20.0])
+            .show(ctx, |ui| {
+                for (text, _) in &self.0 {
+                    egui::Frame::new()
+                        .fill(theme::GOOD)
+                        .corner_radius(8)
+                        .inner_margin(12)
+                        .show(ui, |ui| {
+                            ui.add(egui::Label::new(RichText::new(text).color(Color32::WHITE)).extend())
+                        });
+                }
+            });
+        ctx.request_repaint_after(std::time::Duration::from_millis(250));
+    }
+}
+
+pub fn error(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::ERROR_TEXT));
+}
+
+pub fn muted(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::MUTED));
+}
+
+/// Draws loaded data, or the spinner or error in its place.
+pub fn loaded<T: Send + 'static>(ui: &mut Ui, load: &Load<T>, add: impl FnOnce(&mut Ui, &T)) {
+    match load.get() {
+        None => {
+            ui.spinner();
+        }
+        Some(Err(e)) => error(ui, e),
+        Some(Ok(value)) => add(ui, value),
+    }
+}
+
+pub fn primary_button(text: &str) -> egui::Button<'static> {
+    egui::Button::new(RichText::new(text).color(Color32::BLACK).strong()).fill(theme::ACCENT)
+}
+
+/// A full-width card that can be clicked: a title, a line under it, and
+/// something to the right.
+pub fn row(ui: &mut Ui, title: &str, subtitle: &str, right: Option<RichText>) -> egui::Response {
+    let frame = egui::Frame::new()
+        .fill(theme::CARD)
+        .corner_radius(8)
+        .inner_margin(egui::Margin::symmetric(14, 10));
+    let id = ui.next_auto_id();
+    let shown = frame.show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.style_mut().interaction.selectable_labels = false;
+        let height = if subtitle.is_empty() { 22.0 } else { 40.0 };
+        ui.spacing_mut().interact_size.y = height;
+        ui.horizontal(|ui| {
+            // The right part first, so that a long title is cut and not it.
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(right) = right {
+                    ui.label(right);
+                }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
+                    if !subtitle.is_empty() {
+                        ui.add(
+                            egui::Label::new(RichText::new(subtitle).small().color(theme::MUTED)).truncate(),
+                        );
+                    }
+                });
+            });
+        });
+    });
+    let response = ui.interact(shown.response.rect, id.with("row"), egui::Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::WidgetType::Button, true, title));
+    if response.hovered() || response.has_focus() {
+        ui.painter().rect_stroke(
+            response.rect,
+            8.0,
+            egui::Stroke::new(1.0, theme::ACCENT),
+            egui::StrokeKind::Inside,
+        );
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+/// A dialog's bottom row. Returns (confirmed, cancelled).
+pub fn dialog_buttons(ui: &mut Ui, confirm: &str, enabled: bool, busy: bool) -> (bool, bool) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        let ok = ui
+            .add_enabled(enabled && !busy, primary_button(confirm))
+            .clicked();
+        let cancel = ui.add_enabled(!busy, egui::Button::new("Cancel")).clicked();
+        if busy {
+            ui.spinner();
+        }
+        (ok, cancel)
+    })
+    .inner
+}
+
+/// A dialog in the middle of the page. True when it should close, by a click
+/// outside or Escape.
+pub fn dialog<R>(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui) -> R) -> (R, bool) {
+    let frame = egui::Frame::popup(&ctx.global_style())
+        .inner_margin(18)
+        .corner_radius(12);
+    let modal = egui::Modal::new(egui::Id::new(title))
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width((ui.ctx().content_rect().width() - 60.0).min(340.0));
+            ui.heading(title);
+            ui.add_space(4.0);
+            add(ui)
+        });
+    let close = modal.should_close();
+    (modal.inner, close)
+}
+
+pub fn field(text: &mut String) -> egui::TextEdit<'_> {
+    egui::TextEdit::singleline(text).margin(egui::Margin::symmetric(9, 8))
+}
+
+/// True when Enter was pressed in this one-line field. The field keeps the
+/// focus, so that a wrong value can be corrected at once.
+pub fn entered(ui: &Ui, field: &egui::Response) -> bool {
+    let entered = field.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+    if entered {
+        field.request_focus();
+    }
+    entered
+}

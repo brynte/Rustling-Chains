@@ -87,7 +87,7 @@ pub fn routes() -> Vec<Route> {
 pub async fn launch() -> Rocket<Build> {
     dotenv().ok();
 
-    let flutter_path = std::env::var("FLUTTER_PATH").expect("FLUTTER_PATH not set");
+    let frontend_path = std::env::var("FRONTEND_PATH").expect("FRONTEND_PATH not set");
 
     rocket::build()
         .manage(get_db().await)
@@ -121,7 +121,7 @@ pub async fn launch() -> Rocket<Build> {
                 .unwrap(),
         )
         .register("/api", catchers![general_not_found])
-        .mount("/", FileServer::from(flutter_path))
+        .mount("/", FileServer::from(frontend_path))
 
     //.configure(conf)
 }
