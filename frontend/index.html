@@ -8,6 +8,7 @@
   <title>Rustling Chains</title>
   <link data-trunk rel="icon" type="image/png" href="favicon.png" />
   <link data-trunk rel="copy-file" href="icon-192.png" />
+  <link data-trunk rel="copy-file" href="logo.png" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link data-trunk rel="rust" data-bin="rustling_chains" data-wasm-opt="0" />
   <style>
@@ -22,7 +23,8 @@
       display: flex; flex-direction: column; gap: 14px;
       background: #26201a; border: 1px solid #40362a; border-radius: 12px; }
     #login-form[hidden], #loading[hidden] { display: none; }
-    #login-form h1 { margin: 0; font-size: 20px; font-weight: 600; color: #ff9400; }
+    #login-form img { display: block; margin: 0 auto; }
+    #login-form h1 { text-align: center; margin: 0; font-size: 20px; font-weight: 600; color: #ff9400; }
     #login-form label { display: flex; flex-direction: column; gap: 5px; color: #a99c89; }
     #login-form input { padding: 10px; border: 1px solid #40362a; border-radius: 7px;
       background: #14110d; color: #ece4d8; font: inherit; font-size: 16px; }
@@ -68,6 +70,7 @@
   <!-- login_form.rs sets data-mode: login, register, forgot or reset. The first
        button is the one Enter presses, so it serves every mode. -->
   <form id="login-form" data-mode="login" method="post" action="" autocomplete="on" hidden>
+    <img src="/logo.png" width="160" height="160" alt="">
     <h1>Rustling Chains</h1>
     <p role="status"></p>
     <label class="username"><span>Username or e-mail address</span>

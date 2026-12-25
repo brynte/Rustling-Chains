@@ -274,8 +274,19 @@ impl App {
                         *go = Some(parent);
                     }
                 }
-                // A phone has no room for the name beside all the buttons.
-                if ui.available_width() > 320.0 {
+                // A phone has no room for all of it beside the buttons.
+                let buttons = if me.admin && !self.plain { 245.0 } else { 165.0 };
+                let room = ui.available_width() - buttons;
+                if room > 40.0 {
+                    let logo = egui::Image::new(egui::include_image!("../favicon.png"))
+                        .fit_to_exact_size(egui::Vec2::splat(32.0))
+                        .sense(egui::Sense::click());
+                    let logo = ui.add(logo).on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if logo.on_hover_text("All tournaments").clicked() {
+                        *go = Some(Route::Tournaments);
+                    }
+                }
+                if room > 190.0 {
                     ui.label(
                         RichText::new("Rustling Chains")
                             .size(18.0)
