@@ -696,6 +696,30 @@ impl Draft {
             || self.lot.iter().any(|l| same(l.pdga_number, l.roster))
     }
 
+    /// Who has the player, or that there is bidding. None if nobody has.
+    pub fn taken_by(&self, player: i32, me: i32) -> Option<String> {
+        if self.lot.as_ref().is_some_and(|l| l.pdga_number == player) {
+            return Some("Being bid for".to_owned());
+        }
+        let who: Vec<String> = self
+            .picks
+            .iter()
+            .filter(|p| p.pdga_number == player)
+            .map(|p| {
+                let name = if p.user_id == me {
+                    "you"
+                } else {
+                    self.name(p.user_id)
+                };
+                let to = self
+                    .roster_name(p.roster)
+                    .map_or(String::new(), |r| format!(" ({r})"));
+                format!("{name}{to}")
+            })
+            .collect();
+        (!who.is_empty()).then(|| format!("Taken by {}", who.join(", ")))
+    }
+
     /// Whether anyone can still get the player.
     pub fn is_gone(&self, player: i32, division: Division) -> bool {
         !(0..self.rosters.len())

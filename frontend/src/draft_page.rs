@@ -65,6 +65,7 @@ pub struct DraftPage {
     /// The other column on a wide page.
     side: Tab,
     search: String,
+    hide_taken: bool,
     division: Option<Division>,
     first_bid: i32,
     bid: i32,
@@ -96,6 +97,7 @@ impl DraftPage {
             tab: Tab::Players,
             side: Tab::Teams,
             search: String::new(),
+            hide_taken: false,
             division: None,
             first_bid: 1,
             bid: 1,
@@ -297,6 +299,9 @@ impl DraftPage {
             self.controls(ui, cx, d);
         }
         ui.add_space(4.0);
+        if d.status != DraftStatus::Done {
+            latest(ui, cx, d);
+        }
         if d.status == DraftStatus::Done {
             self.teams(ui, cx, d);
             widgets::section(ui, "All picks");
@@ -504,7 +509,7 @@ impl DraftPage {
             return self.tab_list(ui, cx, d, tab);
         }
         if tab == Tab::Players {
-            self.search_row(ui);
+            self.search_row(ui, true);
         }
         let bottom = ui.ctx().content_rect().bottom();
         let height = (bottom - ui.next_widget_position().y - 90.0).max(260.0);
@@ -555,7 +560,7 @@ impl DraftPage {
             .collect()
     }
 
-    fn search_row(&mut self, ui: &mut Ui) {
+    fn search_row(&mut self, ui: &mut Ui, drafting: bool) {
         let divisions = self.divisions();
         ui.horizontal_wrapped(|ui| {
             ui.add(
@@ -569,12 +574,15 @@ impl DraftPage {
                     ui.selectable_value(&mut self.division, Some(division), division.label());
                 }
             }
+            if drafting {
+                ui.checkbox(&mut self.hide_taken, "Hide taken");
+            }
         });
     }
 
     fn player_list(&mut self, ui: &mut Ui, cx: &mut Cx, d: Option<&Draft>) {
         if d.is_none() {
-            self.search_row(ui);
+            self.search_row(ui, false);
         }
         let players = match self.players.get() {
             None => {
@@ -594,13 +602,19 @@ impl DraftPage {
             .split_whitespace()
             .map(str::to_owned)
             .collect();
+        let gone = |p: &PoolPlayer| d.is_some_and(|d| d.is_gone(p.pdga_number, p.division));
+        // Those who are taken stay in their places, and do not count
+        let mut free = 0;
         let hits: Vec<PoolPlayer> = players
             .iter()
             .filter(|p| divisions.contains(&p.division))
-            .filter(|p| !d.is_some_and(|d| d.is_gone(p.pdga_number, p.division)))
+            .filter(|p| !self.hide_taken || !gone(p))
             .filter(|p| self.division.is_none_or(|d| d == p.division))
             .filter(|p| p.matches(&words))
-            .take(LISTED + 1)
+            .take_while(|p| {
+                free += usize::from(!gone(p));
+                free <= LISTED
+            })
             .cloned()
             .collect();
         if hits.is_empty() {
@@ -614,9 +628,10 @@ impl DraftPage {
                 },
             );
         }
-        for p in hits.iter().take(LISTED) {
+        for p in &hits {
             let wished = self.wishes.contains(&p.pdga_number);
-            player_row(ui, cx.api, p, |ui| {
+            let taken = d.and_then(|d| d.taken_by(p.pdga_number, cx.me));
+            player_row(ui, cx.api, p, gone(p), taken, |ui| {
                 if self.may_choose(cx, d, p.pdga_number, p.division) {
                     let text = if d.is_some_and(Draft::is_auction) {
                         "Put up"
@@ -648,7 +663,7 @@ impl DraftPage {
                 }
             });
         }
-        if hits.len() > LISTED {
+        if free > LISTED {
             widgets::muted(
                 ui,
                 &format!("The {LISTED} best are shown. Search to find others."),
@@ -677,7 +692,8 @@ impl DraftPage {
                 .and_then(|all| all.iter().find(|p| p.pdga_number == number));
             let Some(p) = known.cloned() else { continue };
             let gone = d.is_some_and(|d| d.is_gone(number, p.division));
-            player_row_with(ui, cx.api, &p, gone, |ui| {
+            let taken = d.and_then(|d| d.taken_by(number, cx.me));
+            player_row(ui, cx.api, &p, gone, taken, |ui| {
                 if ui.button("✖").on_hover_text("Remove").clicked() {
                     remove = Some(i);
                 }
@@ -853,6 +869,49 @@ impl DraftPage {
     }
 }
 
+/// What the others have just picked, always in sight: the latest first.
+fn latest(ui: &mut Ui, cx: &Cx, d: &Draft) {
+    if d.picks.is_empty() {
+        return;
+    }
+    egui::ScrollArea::horizontal()
+        .id_salt("latest")
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                for (i, p) in d.picks.iter().rev().take(12).enumerate() {
+                    let line = if i == 0 {
+                        theme::ACCENT
+                    } else {
+                        Color32::TRANSPARENT
+                    };
+                    egui::Frame::new()
+                        .fill(theme::CARD)
+                        .stroke(egui::Stroke::new(1.5, line))
+                        .corner_radius(8)
+                        .inner_margin(egui::Margin::symmetric(8, 6))
+                        .show(ui, |ui| {
+                            portrait(ui, cx.api, p.pdga_number, 36.0);
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 1.0;
+                                let who = if p.user_id == cx.me {
+                                    "You"
+                                } else {
+                                    d.name(p.user_id)
+                                };
+                                let verb = if p.price.is_some() { "bought" } else { "picked" };
+                                let price = p.price.map_or(String::new(), |p| format!(" for {p}"));
+                                let text = RichText::new(format!("{who} {verb}{price}")).small();
+                                ui.add(egui::Label::new(text.color(theme::ACCENT)).extend());
+                                let name = RichText::new(&p.player).strong();
+                                ui.add(egui::Label::new(name).extend());
+                            });
+                        });
+                }
+            });
+        });
+}
+
 /// The latest first.
 fn picks(ui: &mut Ui, api: &Api, d: &Draft) {
     if d.picks.is_empty() {
@@ -886,34 +945,43 @@ fn picks(ui: &mut Ui, api: &Api, d: &Draft) {
     }
 }
 
-fn player_row(ui: &mut Ui, api: &Api, p: &PoolPlayer, buttons: impl FnOnce(&mut Ui)) {
-    player_row_with(ui, api, p, false, buttons);
-}
-
-fn player_row_with(ui: &mut Ui, api: &Api, p: &PoolPlayer, taken: bool, buttons: impl FnOnce(&mut Ui)) {
+/// `gone` when nobody can get the player any more; `taken` tells who has.
+fn player_row(
+    ui: &mut Ui,
+    api: &Api,
+    p: &PoolPlayer,
+    gone: bool,
+    taken: Option<String>,
+    buttons: impl FnOnce(&mut Ui),
+) {
     egui::Frame::new()
-        .fill(theme::CARD)
+        .fill(if gone { Color32::TRANSPARENT } else { theme::CARD })
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                portrait(ui, api, p.pdga_number, 40.0);
+                ui.scope(|ui| {
+                    if gone {
+                        ui.multiply_opacity(0.4);
+                    }
+                    portrait(ui, api, p.pdga_number, 40.0);
+                });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.push_id(p.pdga_number, buttons);
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         let mut name = RichText::new(&p.name).strong();
-                        if taken {
+                        if gone {
                             name = name.strikethrough().color(theme::MUTED);
                         }
                         ui.add(egui::Label::new(name).truncate());
-                        let about = if taken {
-                            format!("Taken · {}", p.about())
-                        } else {
-                            p.about()
+                        // Who has the player comes first, as the line can be cut
+                        let (about, color) = match &taken {
+                            Some(taken) => (format!("{taken} · {}", p.about()), theme::ACCENT),
+                            None => (p.about(), theme::MUTED),
                         };
-                        ui.add(egui::Label::new(RichText::new(about).small().color(theme::MUTED)).truncate());
+                        ui.add(egui::Label::new(RichText::new(about).small().color(color)).truncate());
                     });
                 });
             });

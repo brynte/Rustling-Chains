@@ -95,8 +95,13 @@ impl Game {
                 < self.slots
     }
 
+    fn owner(&self, player: i32) -> Option<usize> {
+        let pick = self.picks.iter().find(|(_, p)| p.pdga_number == player);
+        pick.map(|(team, _)| *team)
+    }
+
     fn is_free(&self, player: i32) -> bool {
-        self.picks.iter().all(|(_, p)| p.pdga_number != player)
+        self.owner(player).is_none()
     }
 
     /// One of the best that there is room for; mostly the very best. The players
@@ -349,14 +354,29 @@ fn list(
         .collect();
     let mine = game.on_turn() == Some(game.me);
     let mut pick = None;
-    let free = players
+    let listed = players
         .iter()
-        .filter(|p| game.is_free(p.pdga_number) && game.room(game.me, p.division))
+        .filter(|p| !game.is_free(p.pdga_number) || game.room(game.me, p.division))
         .filter(|p| division.is_none_or(|d| d == p.division) && p.matches(&words));
-    for p in free.take(LISTED) {
-        let right = mine.then(|| RichText::new("Pick").strong().color(theme::ACCENT));
+    // Those who are taken stay in their places, and do not count
+    let mut count = 0;
+    let shown: Vec<&PoolPlayer> = listed
+        .take_while(|p| {
+            count += usize::from(game.is_free(p.pdga_number));
+            count <= LISTED
+        })
+        .collect();
+    for p in shown {
+        let owner = game.owner(p.pdga_number);
+        let can = mine && owner.is_none();
+        let right = match owner {
+            Some(team) => {
+                Some(RichText::new(format!("Taken: {}", team_name(game, team))).color(theme::MUTED))
+            }
+            None => can.then(|| RichText::new("Pick").strong().color(theme::ACCENT)),
+        };
         let row = widgets::player_row(ui, cx.api, p.pdga_number, &p.name, &p.about(), right);
-        if row.clicked() && mine {
+        if row.clicked() && can {
             pick = Some(p.clone());
         }
     }
