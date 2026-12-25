@@ -278,6 +278,10 @@ impl Practice {
     /// Everyone in the tournament, the user, and the extra ones.
     pub fn participants(&mut self, real: &[Participant], me: User) -> Vec<Participant> {
         let mut all = real.to_vec();
+        // Their names are theirs, but they do not play themselves
+        for p in all.iter_mut().filter(|p| p.user.id != me.id) {
+            p.user.username.push_str(" (computer)");
+        }
         if !all.iter().any(|p| p.user.id == me.id) {
             all.push(Participant { user: me, score: 0 });
         }
@@ -549,6 +553,20 @@ mod tests {
             of.iter().sum::<i32>() as f32 / of.len().max(1) as f32
         };
         assert!(price(1..4) > price(6..60), "{} {}", price(1..4), price(6..60));
+    }
+
+    #[test]
+    fn tells_who_the_computer_plays_for() {
+        let other = User {
+            id: 2,
+            username: "björn".into(),
+        };
+        let real = [me(), other].map(|user| Participant { user, score: 0 });
+        let mut p = Practice::new(1);
+        p.computers = Some(1);
+        let all = p.participants(&real, me());
+        let names: Vec<&str> = all.iter().map(|p| p.user.username.as_str()).collect();
+        assert_eq!(names, ["me", "björn (computer)", "Computer 1"]);
     }
 
     #[test]

@@ -248,7 +248,7 @@ impl DraftPage {
         if self.practice.is_some() {
             widgets::muted(
                 ui,
-                "Just like the real draft, but the computer picks for the others and nothing is saved.",
+                "You play against the computer: it picks for everyone but you, also for those who are in the tournament. Otherwise it is just like the real draft, but nothing is saved.",
             );
         }
         let control =
@@ -374,7 +374,7 @@ impl DraftPage {
             everyone = practice.participants(real, me);
             widgets::section(ui, "Participants");
             ui.horizontal(|ui| {
-                ui.label("Extra participants");
+                ui.label("Extra computer teams");
                 let least = if real.len() < 2 { 1 } else { 0 };
                 let extra = practice.computers.get_or_insert(least);
                 ui.add(egui::DragValue::new(extra).range(least..=14));
