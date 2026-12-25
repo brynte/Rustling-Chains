@@ -6,7 +6,9 @@ pub mod error;
 pub mod exchange_windows;
 pub mod mail;
 pub mod mutation;
+pub mod parts;
 pub mod placeholder;
+pub mod scoring;
 pub mod query;
 
 pub use mutation::*;

@@ -40,6 +40,8 @@ impl UserScore {
             competition_id: Set(competition_id),
             pdga_number: Set(self.pdga_num as i32),
             manual: Set(false),
+            placement: Set(Some(self.placement as i32)),
+            tied_with: Set(Some(self.tied_with as i32)),
         }
     }
 }
@@ -58,6 +60,8 @@ impl CreateTournament {
                 Some(v) => Set(v),
                 None => NotSet,
             },
+            scoring: Set(None),
+            parent_id: Set(None),
         }
     }
 }
@@ -213,10 +217,11 @@ impl CompetitionInfo {
     ) -> Result<Vec<UserScore>, GenericError> {
         let mut user_scores: Vec<UserScore> = Vec::new();
         let players = self.get_current_player_scores()?;
+        let scoring = crate::scoring::of_tournament(db, fantasy_tournament_id as i32).await?;
 
         for player in players {
             let score = player
-                .get_user_fantasy_score(db, fantasy_tournament_id, self.competition_id)
+                .get_user_fantasy_score(db, fantasy_tournament_id, self.competition_id, &scoring)
                 .await?;
             if let Some(score) = score {
                 user_scores.push(score);
@@ -326,25 +331,11 @@ impl From<CompetitionLevel> for sea_orm_active_enums::CompetitionLevel {
             CompetitionLevel::Playoff => sea_orm_active_enums::CompetitionLevel::Playoff,
             CompetitionLevel::ElitePlus => sea_orm_active_enums::CompetitionLevel::ElitePlus,
             CompetitionLevel::Elite => sea_orm_active_enums::CompetitionLevel::Elite,
-            CompetitionLevel::Silver => sea_orm_active_enums::CompetitionLevel::Silver,
+            CompetitionLevel::Jomez => sea_orm_active_enums::CompetitionLevel::Jomez,
             CompetitionLevel::ATier => sea_orm_active_enums::CompetitionLevel::ATier,
             CompetitionLevel::BTier => sea_orm_active_enums::CompetitionLevel::BTier,
             CompetitionLevel::CTier => sea_orm_active_enums::CompetitionLevel::CTier,
             CompetitionLevel::League => sea_orm_active_enums::CompetitionLevel::League,
-        }
-    }
-}
-
-impl CompetitionLevel {
-    pub(crate) fn multiplier(&self) -> f64 {
-        match self {
-            CompetitionLevel::Major => 2.0,
-            CompetitionLevel::Playoff => 1.5,
-            CompetitionLevel::ElitePlus => 1.25,
-            CompetitionLevel::Elite => 1.0,
-            CompetitionLevel::Silver | CompetitionLevel::ATier => 0.5,
-            CompetitionLevel::BTier => 0.25,
-            CompetitionLevel::CTier | CompetitionLevel::League => 0.1,
         }
     }
 }

@@ -6,6 +6,8 @@ pub enum Route {
     #[default]
     Tournaments,
     Tournament(i32),
+    /// What the places are worth in a tournament.
+    Points(i32),
     Picks {
         tournament: i32,
         user: i32,
@@ -34,6 +36,7 @@ impl Route {
         let id = |s: &str| s.parse::<i32>().ok();
         match parts[..] {
             ["tournament", t] => id(t).map(Self::Tournament),
+            ["tournament", t, "points"] => id(t).map(Self::Points),
             ["tournament", t, "user", u, "picks"] => id(t)
                 .zip(id(u))
                 .map(|(tournament, user)| Self::Picks { tournament, user }),
@@ -55,6 +58,7 @@ impl Route {
         match self {
             Self::Tournaments => "#/tournaments".into(),
             Self::Tournament(t) => format!("#/tournament/{t}"),
+            Self::Points(t) => format!("#/tournament/{t}/points"),
             Self::Picks { tournament, user } => format!("#/tournament/{tournament}/user/{user}/picks"),
             Self::Scores {
                 tournament,
@@ -74,7 +78,7 @@ impl Route {
             Self::Tournaments => None,
             Self::Tournament(_) | Self::Account | Self::Admin => Some(Self::Tournaments),
             Self::AdminTournament(_) => Some(Self::Admin),
-            Self::Picks { tournament, .. } | Self::Scores { tournament, .. } => {
+            Self::Points(tournament) | Self::Picks { tournament, .. } | Self::Scores { tournament, .. } => {
                 Some(Self::Tournament(tournament))
             }
         }
@@ -97,6 +101,7 @@ mod tests {
         for r in [
             Route::Tournaments,
             Route::Tournament(3),
+            Route::Points(3),
             Route::Picks {
                 tournament: 3,
                 user: 9,

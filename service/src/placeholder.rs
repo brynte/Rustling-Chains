@@ -44,6 +44,7 @@ pub async fn create(db: &DatabaseConnection, tournament_id: i32, new: NewPlaceho
     if new.start_date < Utc::now().date_naive() {
         return Err(GenericError::BadRequest("The date has already passed"));
     }
+    let level = CompetitionLevel::for_event(&name, new.level);
     let txn = begin(db).await?;
     let lowest = competition::Entity::find()
         .order_by_asc(competition::Column::Id)
@@ -57,7 +58,7 @@ pub async fn create(db: &DatabaseConnection, tournament_id: i32, new: NewPlaceho
         name: Set(name),
         status: Set(CompetitionStatus::NotStarted),
         rounds: Set(0),
-        level: Set(new.level.into()),
+        level: Set(level.into()),
         ended_at: Set(None),
         start_date: Set(new.start_date),
     }

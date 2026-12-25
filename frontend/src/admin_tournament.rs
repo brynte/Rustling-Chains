@@ -50,6 +50,12 @@ impl AdminTournamentPage {
                 return widgets::error(ui, "There is no such tournament.");
             };
             ui.heading(&t.name);
+            if let Some(main) = t
+                .parent_id
+                .and_then(|p| all.tournaments.iter().find(|t| t.id == p))
+            {
+                widgets::muted(ui, &format!("Part of {}", main.name));
+            }
             let divisions: Vec<_> = t.divisions.iter().map(|d| d.label()).collect();
             widgets::muted(
                 ui,
@@ -64,6 +70,9 @@ impl AdminTournamentPage {
             ui.horizontal_wrapped(|ui| {
                 if ui.add(widgets::primary_button("Settings")).clicked() {
                     self.editor.open(Dialog::Tournament(t.clone()));
+                }
+                if ui.button("Points").clicked() {
+                    *cx.go = Some(Route::Points(t.id));
                 }
                 if ui.button("Open as a player").clicked() {
                     *cx.go = Some(Route::Tournament(t.id));
@@ -111,7 +120,12 @@ fn participants(
     d: &TournamentDetails,
     editor: &mut Editor,
 ) {
-    if ui.button("Add participant").clicked() {
+    if t.parent_id.is_some() {
+        widgets::muted(
+            ui,
+            "Participants are the same as in the main tournament. Change them there.",
+        );
+    } else if ui.button("Add participant").clicked() {
         editor.open(Dialog::Member {
             tournament: t.id,
             user: None,

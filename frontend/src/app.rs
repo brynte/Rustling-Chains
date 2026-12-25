@@ -6,6 +6,7 @@ use crate::admin_tournament::AdminTournamentPage;
 use crate::api::{Api, Load, Submit};
 use crate::login_form::{self, Mode, Sent};
 use crate::picks::PicksPage;
+use crate::points_page::PointsPage;
 use crate::route::{reset_token, Route};
 use crate::scores::ScoresPage;
 use crate::theme;
@@ -28,6 +29,7 @@ enum Page {
     Tournaments(TournamentsPage),
     Tournament(TournamentPage),
     Picks(PicksPage),
+    Points(PointsPage),
     Scores(ScoresPage),
     Account(AccountPage),
     Admin(AdminPage),
@@ -249,6 +251,7 @@ impl eframe::App for App {
             Route::Admin => Page::Admin(AdminPage::new(&cx)),
             Route::AdminTournament(id) => Page::AdminTournament(AdminTournamentPage::new(&cx, id)),
             Route::Tournaments => Page::Tournaments(TournamentsPage::new(&cx)),
+            Route::Points(id) => Page::Points(PointsPage::new(&cx, id)),
             Route::Tournament(id) => Page::Tournament(TournamentPage::new(&cx, id)),
             Route::Picks { tournament, user } => Page::Picks(PicksPage::new(&cx, tournament, user)),
             Route::Scores {
@@ -287,6 +290,7 @@ impl eframe::App for App {
                                     Page::Tournaments(p) => p.show(ui, &mut cx),
                                     Page::Tournament(p) => p.show(ui, &mut cx),
                                     Page::Picks(p) => p.show(ui, &mut cx),
+                                    Page::Points(p) => p.show(ui, &mut cx),
                                     Page::Scores(p) => p.show(ui, &mut cx),
                                 }
                                 ui.add_space(60.0);

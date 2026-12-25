@@ -107,6 +107,8 @@ pub struct SimpleFantasyTournament {
     name: String,
     pub(crate) owner_id: i32,
     invitation_status: InvitationStatus,
+    /// The main tournament, when this is a part of one
+    parent_id: Option<i32>,
 }
 
 impl From<sea_orm_active_enums::FantasyTournamentInvitationStatus> for InvitationStatus {
@@ -150,6 +152,7 @@ pub async fn get_users_fantasy_tournaments(
                     .map(|i| i.invitation_status.clone().into())
                     .unwrap_or(InvitationStatus::Accepted),
                 owner_id: t.owner,
+                parent_id: t.parent_id,
             })
             .collect();
         Ok(a)
@@ -179,6 +182,7 @@ pub async fn get_users_fantasy_tournaments(
                     name: tournament.name.to_string(),
                     invitation_status: user_in_tournament.invitation_status.into(),
                     owner_id: tournament.owner,
+                    parent_id: tournament.parent_id,
                 });
             }
         }
@@ -202,6 +206,7 @@ pub async fn get_fantasy_tournament(
             name: t.name.to_string(),
             invitation_status: InvitationStatus::Accepted,
             owner_id: user_admin_id.unwrap_or(t.owner),
+            parent_id: t.parent_id,
         }))
     } else {
         Ok(None)

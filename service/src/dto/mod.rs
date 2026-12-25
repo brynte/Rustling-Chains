@@ -126,6 +126,8 @@ pub struct UserScore {
     pub competition_id: u32,
     pub pdga_num: u32,
     pub fantasy_tournament_id: u32,
+    pub placement: u32,
+    pub tied_with: u32,
     // Required for later filtering of scores
     pub benched: bool,
     pub slot: u8,
@@ -186,13 +188,14 @@ pub struct PlayerInCompetition {
     pub competition_id: i32,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, FromFormField)]
+#[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, PartialEq, Eq, Hash, FromFormField)]
 pub enum CompetitionLevel {
     Major,
     Playoff,
     ElitePlus,
     Elite,
-    Silver,
+    /// The DGPT JomezPro series, which PDGA has among the A-tiers
+    Jomez,
     ATier,
     BTier,
     CTier,
@@ -206,12 +209,23 @@ impl From<sea_orm_active_enums::CompetitionLevel> for CompetitionLevel {
             sea_orm_active_enums::CompetitionLevel::Playoff => CompetitionLevel::Playoff,
             sea_orm_active_enums::CompetitionLevel::ElitePlus => CompetitionLevel::ElitePlus,
             sea_orm_active_enums::CompetitionLevel::Elite => CompetitionLevel::Elite,
-            sea_orm_active_enums::CompetitionLevel::Silver => CompetitionLevel::Silver,
+            sea_orm_active_enums::CompetitionLevel::Jomez => CompetitionLevel::Jomez,
             sea_orm_active_enums::CompetitionLevel::ATier => CompetitionLevel::ATier,
             sea_orm_active_enums::CompetitionLevel::BTier => CompetitionLevel::BTier,
             sea_orm_active_enums::CompetitionLevel::CTier => CompetitionLevel::CTier,
             sea_orm_active_enums::CompetitionLevel::League => CompetitionLevel::League,
-            _ => panic!("Invalid competition level"),
+        }
+    }
+}
+
+impl CompetitionLevel {
+    /// The level of an event with this name, when `otherwise` is what it would
+    /// have been: everything with JomezPro in the name is in that series.
+    pub fn for_event(name: &str, otherwise: Self) -> Self {
+        if name.to_lowercase().contains("jomezpro") {
+            Self::Jomez
+        } else {
+            otherwise
         }
     }
 }

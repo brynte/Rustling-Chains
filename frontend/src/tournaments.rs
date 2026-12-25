@@ -1,24 +1,18 @@
 //! The start page: the user's tournaments, invitations and a new tournament.
 
 use crate::api::{Load, Submit};
+use crate::create_dialog::{CreateDialog, Outcome};
 use crate::route::Route;
 use crate::theme;
-use crate::types::{CreateTournament, Division, InvitationStatus, Tournament};
+use crate::types::{InvitationStatus, Tournament};
 use crate::widgets::{self, Cx};
 use egui::{RichText, Ui};
 
 pub struct TournamentsPage {
     list: Load<Vec<Tournament>>,
     show_declined: bool,
-    create: Option<Create>,
+    create: Option<CreateDialog>,
     answer: Submit,
-}
-
-struct Create {
-    name: String,
-    max_picks: i32,
-    divisions: [bool; 2],
-    submit: Submit,
 }
 
 const LIST: &str = "/my-tournaments";
@@ -42,12 +36,7 @@ impl TournamentsPage {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Tournaments");
             if ui.add(widgets::primary_button("New tournament")).clicked() {
-                self.create = Some(Create {
-                    name: String::new(),
-                    max_picks: 3,
-                    divisions: [true, true],
-                    submit: Submit::default(),
-                });
+                self.create = Some(CreateDialog::new("New tournament", "/fantasy-tournament".into()));
             }
             if ui.button("Refresh").clicked() {
                 self.list.reload(cx.api.get(LIST));
@@ -61,7 +50,11 @@ impl TournamentsPage {
         let answer = &mut self.answer;
         widgets::loaded(ui, &self.list, |ui, list| {
             use InvitationStatus::*;
-            let with = |status| list.iter().filter(move |t| t.invitation_status == status);
+            // Sub-tournaments are found in their main tournament.
+            let with = |status| {
+                list.iter()
+                    .filter(move |t| t.invitation_status == status && t.parent_id.is_none())
+            };
 
             for t in with(Pending) {
                 invitation(ui, cx, t, answer);
@@ -92,57 +85,16 @@ impl TournamentsPage {
     }
 
     fn create_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
-        let Some(c) = &mut self.create else { return };
-        if c.submit.poll(cx.api) {
-            cx.toasts.add(ctx, "Tournament created");
-            self.list.reload(cx.api.get(LIST));
-            self.create = None;
-            return;
-        }
-        let ((send, cancel), close) = widgets::dialog(ctx, "New tournament", |ui| {
-            ui.label("Name");
-            let name = ui.add(widgets::field(&mut c.name).desired_width(f32::INFINITY));
-            if c.name.is_empty() && !c.submit.busy() && ui.memory(|m| m.focused().is_none()) {
-                name.request_focus();
+        let Some(create) = &mut self.create else { return };
+        match create.show(ctx, cx) {
+            Outcome::Open => return,
+            Outcome::Cancelled => {}
+            Outcome::Created => {
+                cx.toasts.add(ctx, "Tournament created");
+                self.list.reload(cx.api.get(LIST));
             }
-            ui.horizontal(|ui| {
-                ui.label("Picks per player");
-                ui.add(egui::DragValue::new(&mut c.max_picks).range(1..=50));
-            });
-            ui.horizontal(|ui| {
-                ui.label("Divisions");
-                for (on, division) in c.divisions.iter_mut().zip(Division::ALL) {
-                    ui.checkbox(on, division.label());
-                }
-            });
-            if let Some(e) = &c.submit.error {
-                widgets::error(ui, e);
-            }
-            let ready = !c.name.trim().is_empty() && c.divisions.contains(&true);
-            let (ok, cancel) = widgets::dialog_buttons(ui, "Create", ready, c.submit.busy());
-            (
-                ok || (ready && !c.submit.busy() && widgets::entered(ui, &name)),
-                cancel,
-            )
-        });
-        if send {
-            c.submit.start(
-                cx.api.post(
-                    "/fantasy-tournament",
-                    Some(&CreateTournament {
-                        name: c.name.trim().to_owned(),
-                        max_picks_per_user: c.max_picks,
-                        divisions: Division::ALL
-                            .into_iter()
-                            .zip(c.divisions)
-                            .filter_map(|(d, on)| on.then_some(d))
-                            .collect(),
-                    }),
-                ),
-            );
-        } else if (cancel || close) && !c.submit.busy() {
-            self.create = None;
         }
+        self.create = None;
     }
 }
 

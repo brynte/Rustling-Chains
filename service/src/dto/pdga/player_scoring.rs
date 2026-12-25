@@ -4,6 +4,7 @@ use entity::{fantasy_pick, player_round_score, user};
 
 use crate::dto::pdga::ApiPlayer;
 use crate::error::GenericError;
+use crate::scoring::Scoring;
 use entity::prelude::{FantasyPick, User};
 use itertools::Itertools;
 use log::warn;
@@ -101,22 +102,6 @@ pub struct PlayerScore {
     tied: Tied,
 }
 
-fn placement_to_score(placement: u16) -> u16 {
-    match placement {
-        1 => 100,
-        2 => 85,
-        3 => 75,
-        4 => 69,
-        5 => 64,
-        6 => 60,
-        7 => 57,
-        8..=20 => 54 - (placement - 8) * 2,
-        21..=48 => 50 - placement,
-        49..=50 => 2,
-        _ => 0,
-    }
-}
-
 impl PlayerScore {
     fn from_api(api: &ApiPlayer, tied: Tied) -> Self {
         let status: PlayerStatus = PlayerStatus::from(api);
@@ -185,28 +170,14 @@ impl PlayerScore {
         }
     }
 
-    fn get_user_score(&self, level: CompetitionLevel) -> u16 {
-        let score = match self.tied {
-            Tied::Tied(tied) => {
-                let mut tied_score: u32 = 0;
-                for i in 0..=tied {
-                    tied_score += placement_to_score(self.placement + i as u16) as u32;
-                }
-                tied_score /= (tied + 1) as u32;
-                tied_score
-            }
-            Tied::NotTied => placement_to_score(self.placement) as u32,
-        };
-        (score as f64 * level.multiplier()).round() as u16
-    }
-
     pub(crate) async fn get_user_fantasy_score(
         &self,
         db: &impl ConnectionTrait,
         fantasy_tournament_id: u32,
         competition_id: u32,
+        scoring: &Scoring,
     ) -> Result<Option<UserScore>, GenericError> {
-        let competition_level = if let Some(competition) = entity::competition::Entity::find()
+        let competition_level: CompetitionLevel = if let Some(competition) = entity::competition::Entity::find()
             .filter(entity::competition::Column::Id.eq(competition_id as i32))
             .one(db)
             .await
@@ -216,7 +187,12 @@ impl PlayerScore {
         } else {
             return Err(GenericError::NotFound("Competition not found"));
         };
-        let score = self.get_user_score(competition_level) as i32;
+        let placement = u32::from(self.placement);
+        let tied_with = match self.tied {
+            Tied::Tied(others) => others as u32,
+            Tied::NotTied => 0,
+        };
+        let score = scoring.points(placement, tied_with, &competition_level);
         if let Ok(Some((user, benched, slot, division))) = self.get_user(db, fantasy_tournament_id).await {
             Ok(Some(UserScore {
                 user: user.id,
@@ -224,6 +200,8 @@ impl PlayerScore {
                 competition_id,
                 pdga_num: self.pdga_number,
                 fantasy_tournament_id,
+                placement,
+                tied_with,
                 benched,
                 slot,
                 division,

@@ -1,10 +1,11 @@
 //! One tournament: the trading window, standings, competitions and trades.
 
 use crate::api::{segment, Load, Submit};
+use crate::create_dialog::{CreateDialog, Outcome};
 use crate::event_picker::EventPicker;
 use crate::route::Route;
 use crate::theme;
-use crate::types::{is_placeholder, Competition, ExchangeWindow, Participant, Tournament};
+use crate::types::{is_placeholder, Competition, ExchangeWindow, Participant, Parts, Tournament};
 use crate::widgets::{self, Cx};
 use egui::{Color32, RichText, Ui};
 
@@ -31,6 +32,10 @@ pub struct TournamentPage {
     tab: Tab,
     invite: Option<(String, Submit)>,
     add: Option<(EventPicker, Submit)>,
+    parts: Load<Parts>,
+    new_sub: Option<CreateDialog>,
+    /// Asking whether to remove this sub-tournament.
+    remove: Option<Submit>,
 }
 
 impl TournamentPage {
@@ -46,6 +51,9 @@ impl TournamentPage {
             tab: Tab::Standings,
             invite: None,
             add: None,
+            parts: Load::new(api.get(&parts_path(id))),
+            new_sub: None,
+            remove: None,
         }
     }
 
@@ -55,19 +63,43 @@ impl TournamentPage {
         self.trades.poll(cx.api);
         self.window.poll(cx.api);
         self.participants.poll(cx.api);
+        self.parts.poll(cx.api);
 
         let owner = self.tournament.ok().is_some_and(|t| t.owner_id == cx.me);
+        let sub = self.tournament.ok().is_some_and(|t| t.parent_id.is_some());
+        if let Some(parts) = self.parts.ok().filter(|p| !p.subs.is_empty()) {
+            ui.horizontal_wrapped(|ui| {
+                for part in std::iter::once(&parts.main).chain(&parts.subs) {
+                    let here = part.id == self.id;
+                    if ui.selectable_label(here, &part.name).clicked() && !here {
+                        *cx.go = Some(Route::Tournament(part.id));
+                    }
+                }
+            });
+        }
         ui.horizontal_wrapped(|ui| {
             widgets::loaded(ui, &self.tournament, |ui, t| {
                 ui.heading(&t.name);
             });
             if owner {
-                if ui.add(widgets::primary_button("Invite player")).clicked() {
+                if !sub && ui.add(widgets::primary_button("Invite player")).clicked() {
                     self.invite = Some(Default::default());
                 }
                 if ui.button("Add competition").clicked() {
                     self.add = Some(Default::default());
                 }
+            }
+            if ui.button("Points").clicked() {
+                *cx.go = Some(Route::Points(self.id));
+            }
+            if owner && !sub && ui.button("New sub-tournament").clicked() {
+                self.new_sub = Some(CreateDialog::new(
+                    "New sub-tournament",
+                    format!("/fantasy-tournament/{}/sub", self.id),
+                ));
+            }
+            if owner && sub && ui.button("Remove").clicked() {
+                self.remove = Some(Submit::default());
             }
         });
         if let Some(window) = self.window.ok() {
@@ -97,6 +129,8 @@ impl TournamentPage {
         }
         self.invite_dialog(ui.ctx(), cx);
         self.add_dialog(ui.ctx(), cx);
+        self.new_sub_dialog(ui.ctx(), cx);
+        self.remove_dialog(ui.ctx(), cx);
     }
 
     fn section(&mut self, ui: &mut Ui, cx: &mut Cx, tab: Tab) {
@@ -169,6 +203,49 @@ impl TournamentPage {
         }
         if let Some(picker) = connect {
             self.add = Some((picker, Submit::default()));
+        }
+    }
+
+    fn new_sub_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
+        let Some(create) = &mut self.new_sub else {
+            return;
+        };
+        match create.show(ctx, cx) {
+            Outcome::Open => return,
+            Outcome::Cancelled => {}
+            Outcome::Created => {
+                cx.toasts.add(ctx, "Sub-tournament created");
+                self.parts.reload(cx.api.get(&parts_path(self.id)));
+            }
+        }
+        self.new_sub = None;
+    }
+
+    fn remove_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
+        let main = self.tournament.ok().and_then(|t| t.parent_id);
+        let (Some(submit), Some(main)) = (&mut self.remove, main) else {
+            return;
+        };
+        if submit.poll(cx.api) {
+            cx.toasts.add(ctx, "Sub-tournament removed");
+            self.remove = None;
+            *cx.go = Some(Route::Tournament(main));
+            return;
+        }
+        let ((send, cancel), close) = widgets::dialog(ctx, "Remove sub-tournament", |ui| {
+            ui.label("Its picks, trades and results are deleted for everyone. This cannot be undone.");
+            if let Some(e) = &submit.error {
+                widgets::error(ui, e);
+            }
+            widgets::dialog_buttons(ui, "Remove", true, submit.busy())
+        });
+        if send {
+            submit.start(
+                cx.api
+                    .delete(&format!("/fantasy-tournament/{main}/sub/{}", self.id)),
+            );
+        } else if (cancel || close) && !submit.busy() {
+            self.remove = None;
         }
     }
 
@@ -256,6 +333,10 @@ impl TournamentPage {
             self.add = None;
         }
     }
+}
+
+fn parts_path(tournament: i32) -> String {
+    format!("/fantasy-tournament/{tournament}/parts")
 }
 
 pub fn window_path(tournament: i32, user: i32) -> String {

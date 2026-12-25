@@ -88,8 +88,12 @@ impl AdminPage {
                         if !hit(&[&t.name, owner]) {
                             continue;
                         }
+                        let main = t
+                            .parent_id
+                            .and_then(|p| all.tournaments.iter().find(|t| t.id == p));
+                        let part = main.map_or(String::new(), |m| format!("Part of {} · ", m.name));
                         let under = format!(
-                            "Owner {owner} · {} · {} · {} picks, {} on the bench",
+                            "{part}Owner {owner} · {} · {} · {} picks, {} on the bench",
                             count(t.participants, "participant"),
                             count(t.competitions.len(), "competition"),
                             t.max_picks_per_user,

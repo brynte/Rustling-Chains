@@ -11,6 +11,9 @@ mod m20240506_172259_add_round_type;
 mod m20261225_120000_manual_scores;
 mod m20261225_130000_emails_and_password_resets;
 mod m20261225_170000_pdga_tiers;
+mod m20261225_180000_jomez_instead_of_silver;
+mod m20261225_190000_points_systems;
+mod m20261225_200000_sub_tournaments;
 mod macros;
 
 pub struct Migrator;
@@ -30,6 +33,9 @@ impl MigratorTrait for Migrator {
             Box::new(m20261225_120000_manual_scores::Migration),
             Box::new(m20261225_130000_emails_and_password_resets::Migration),
             Box::new(m20261225_170000_pdga_tiers::Migration),
+            Box::new(m20261225_180000_jomez_instead_of_silver::Migration),
+            Box::new(m20261225_190000_points_systems::Migration),
+            Box::new(m20261225_200000_sub_tournaments::Migration),
         ]
     }
 }

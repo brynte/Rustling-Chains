@@ -179,7 +179,7 @@ fn parse(html: &str) -> Vec<UpcomingEvent> {
             let region = if place.len() > 1 { place.pop() } else { None };
             Some(UpcomingEvent {
                 id: row[1].parse().ok()?,
-                level: level(&cell("Tier")?, &name)?,
+                level: CompetitionLevel::for_event(&name, level(&cell("Tier")?, &name)?),
                 dates: cell("StartDate")?,
                 region: region.map(str::to_owned),
                 city: place.join(", "),
@@ -249,10 +249,11 @@ mod tests {
             row(1, "Bob&#039;s A &amp; B", "Pro-Am", "A", "Estero , Florida, United States"),
             row(2, "Juniors", "Am", "M", "Konopiště, Czech Republic"),
             row(3, "DGPT - Ale Open", "Pro", "ES", "Nol, Sweden"),
+            row(4, "DGPT/JomezPro - Blue Ridge", "Pro", "A", "Marion, North Carolina, United States"),
         ]
         .concat();
         let events = parse(&html);
-        assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(events.iter().map(|e| e.id).collect::<Vec<_>>(), [1, 3, 4]);
         assert_eq!(events[0].name, "Bob's A & B");
         assert_eq!(events[0].city, "Estero");
         assert_eq!(events[0].region.as_deref(), Some("Florida"));
@@ -260,6 +261,8 @@ mod tests {
         assert_eq!(events[0].dates, "June 4 - 6, 2027");
         assert_eq!(events[1].region, None);
         assert_eq!(events[1].country, "Sweden");
+        assert_eq!(events[0].level, CompetitionLevel::ATier);
+        assert_eq!(events[2].level, CompetitionLevel::Jomez);
     }
 
     #[test]

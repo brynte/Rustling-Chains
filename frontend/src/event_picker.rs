@@ -179,6 +179,8 @@ pub struct EventPicker {
     area: Area,
     /// A state or province in the chosen country.
     region: Option<String>,
+    /// The year and month that it starts.
+    month: Option<(i32, u32)>,
     event: Option<u32>,
     source: Source,
     calendar: Option<Load<Calendar>>,
@@ -284,16 +286,11 @@ impl EventPicker {
         };
         match &mut self.source {
             Source::List => {
-                if level == Level::Silver {
-                    widgets::muted(
-                        ui,
-                        "PDGA has the Silver series among the A-tier events, so all of those are listed.",
-                    );
-                }
                 if let Some(calendar) = &self.calendar {
-                    let (area, region, event) = (&mut self.area, &mut self.region, &mut self.event);
+                    let (area, region) = (&mut self.area, &mut self.region);
+                    let (month, event) = (&mut self.month, &mut self.event);
                     widgets::loaded(ui, calendar, |ui, c| {
-                        list(ui, c, level, added, area, region, event);
+                        list(ui, c, level, added, area, region, month, event);
                     });
                 }
             }
@@ -349,6 +346,7 @@ impl EventPicker {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn list(
     ui: &mut Ui,
     calendar: &Calendar,
@@ -356,12 +354,13 @@ fn list(
     added: &[i32],
     area: &mut Area,
     region: &mut Option<String>,
+    month: &mut Option<(i32, u32)>,
     event: &mut Option<u32>,
 ) {
     let events: Vec<&UpcomingEvent> = calendar
         .events
         .iter()
-        .filter(|e| level.includes(e.level) && !added.contains(&(e.id as i32)))
+        .filter(|e| e.level == level && !added.contains(&(e.id as i32)))
         .collect();
 
     ui.label("Area");
@@ -411,6 +410,27 @@ fn list(
         .filter(|e| region.is_none() || e.region == *region)
         .collect();
 
+    let months = counted(events.iter().filter_map(|e| e.month()));
+    // Stays when the other filters change, even if nothing is left then.
+    if months.len() > 1 || month.is_some() {
+        ui.label("Starts in");
+        dropdown(
+            ui,
+            "month",
+            month.map_or_else(|| "Any month".to_owned(), month_name),
+            |ui| {
+                ui.selectable_value(month, None, format!("Any month ({})", events.len()));
+                for (m, count) in months {
+                    ui.selectable_value(month, Some(m), format!("{} ({count})", month_name(m)));
+                }
+            },
+        );
+    }
+    let events: Vec<_> = events
+        .into_iter()
+        .filter(|e| month.is_none() || e.month() == *month)
+        .collect();
+
     // A choice that the filters have hidden must not be added by mistake.
     if event.is_some_and(|id| events.iter().all(|e| e.id != id)) {
         *event = None;
@@ -448,13 +468,17 @@ fn list(
     }
 }
 
-/// How many there are of each, in alphabetical order.
-fn counted<'a>(names: impl Iterator<Item = &'a str>) -> BTreeMap<&'a str, usize> {
+/// How many there are of each, in order.
+fn counted<T: Ord>(items: impl Iterator<Item = T>) -> BTreeMap<T, usize> {
     let mut counts = BTreeMap::new();
-    for name in names {
-        *counts.entry(name).or_default() += 1;
+    for item in items {
+        *counts.entry(item).or_default() += 1;
     }
     counts
+}
+
+fn month_name((year, month): (i32, u32)) -> String {
+    NaiveDate::from_ymd_opt(year, month, 1).map_or_else(String::new, |d| d.format("%B %Y").to_string())
 }
 
 fn dropdown(ui: &mut Ui, id: &str, selected: String, items: impl FnOnce(&mut Ui)) {
@@ -482,6 +506,30 @@ mod tests {
         assert!(!Area::Country("Norway".into()).has("Sweden"));
         // Everything Nordic is also European.
         assert!(GROUPS[0].1.iter().all(|c| GROUPS[1].1.contains(c)));
+    }
+
+    #[test]
+    fn months() {
+        for (dates, expected) in [
+            ("January 9 - 10, 2027", Some((2027, 1))),
+            ("December 25, 2026", Some((2026, 12))),
+            ("November 6, 2026 - January 1, 2027", Some((2026, 11))),
+            ("October 24 - December 26, 2026", Some((2026, 10))),
+            ("", None),
+            ("To be decided", None),
+        ] {
+            let event = UpcomingEvent {
+                id: 1,
+                name: String::new(),
+                level: Level::CTier,
+                dates: dates.into(),
+                city: String::new(),
+                region: None,
+                country: String::new(),
+            };
+            assert_eq!(event.month(), expected, "{dates}");
+        }
+        assert_eq!(month_name((2027, 1)), "January 2027");
     }
 
     #[test]

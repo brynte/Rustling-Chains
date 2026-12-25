@@ -13,8 +13,8 @@ pub enum CompetitionLevel {
     Major,
     #[sea_orm(string_value = "Playoff")]
     Playoff,
-    #[sea_orm(string_value = "Silver")]
-    Silver,
+    #[sea_orm(string_value = "Jomez")]
+    Jomez,
     #[sea_orm(string_value = "ATier")]
     ATier,
     #[sea_orm(string_value = "BTier")]
@@ -23,8 +23,6 @@ pub enum CompetitionLevel {
     CTier,
     #[sea_orm(string_value = "League")]
     League,
-    #[sea_orm(string_value = "competition_level")]
-    CompetitionLevel,
 }
 #[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum)]
 #[sea_orm(rs_type = "String", db_type = "Enum", enum_name = "competition_status")]

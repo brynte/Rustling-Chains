@@ -207,8 +207,12 @@ pub(crate) async fn invite_user(
     invited_user: String,
 ) -> Result<String, GenericError> {
     auth.assure_ownership()?;
+    service::parts::require_main(db.inner(), fantasy_tournament_id).await?;
     match service::create_invite(db, invited_user, fantasy_tournament_id).await {
-        Ok(_) => Ok("Successfully invited user".to_string()),
+        Ok(_) => {
+            service::parts::sync(db.inner(), fantasy_tournament_id).await?;
+            Ok("Successfully invited user".to_string())
+        }
         Err(e) => Err(e.into()),
     }
 }
@@ -222,8 +226,12 @@ pub(crate) async fn answer_invite(
     accepted: bool,
 ) -> Result<String, GenericError> {
     let user = user.to_user_model()?;
+    service::parts::require_main(db.inner(), fantasy_tournament_id).await?;
     match service::answer_invite(db, user, fantasy_tournament_id, accepted).await {
-        Ok(()) => Ok("Successfully answered invite".to_string()),
+        Ok(()) => {
+            service::parts::sync(db.inner(), fantasy_tournament_id).await?;
+            Ok("Successfully answered invite".to_string())
+        }
         Err(e) => Err(e.into()),
     }
 }

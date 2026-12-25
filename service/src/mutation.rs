@@ -245,6 +245,7 @@ pub async fn insert_competition_in_fantasy(
         }
         None => {
             let competition = dto::CompetitionInfo::from_web(competition_id).await?;
+            let level = dto::CompetitionLevel::for_event(&competition.name, level);
             competition.insert_in_db(db, level.into()).await?;
 
             competition.insert_in_fantasy(db, fantasy_tournament_id).await?;

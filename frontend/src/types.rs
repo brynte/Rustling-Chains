@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Division {
@@ -60,12 +61,28 @@ pub struct Tournament {
     pub name: String,
     pub owner_id: i32,
     pub invitation_status: InvitationStatus,
+    /// The main tournament, when this is a part of one.
+    pub parent_id: Option<i32>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Part {
+    pub id: i32,
+    pub name: String,
+}
+
+/// A tournament and its sub-tournaments.
+#[derive(Debug, Deserialize)]
+pub struct Parts {
+    pub main: Part,
+    pub subs: Vec<Part>,
 }
 
 #[derive(Debug, Serialize)]
 pub struct CreateTournament {
     pub name: String,
     pub max_picks_per_user: i32,
+    pub amount_in_bench: i32,
     pub divisions: Vec<Division>,
 }
 
@@ -81,13 +98,34 @@ pub struct Participant {
     pub score: i32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+/// What the places and tiers are worth in a tournament.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Scoring {
+    pub places: Vec<u32>,
+    /// In percent.
+    pub levels: BTreeMap<Level, u32>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Preset {
+    pub name: String,
+    pub about: String,
+    pub scoring: Scoring,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct TournamentScoring {
+    pub current: Scoring,
+    pub presets: Vec<Preset>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Level {
     Major,
     Playoff,
     ElitePlus,
     Elite,
-    Silver,
+    Jomez,
     ATier,
     BTier,
     CTier,
@@ -100,7 +138,7 @@ impl Level {
         Self::Playoff,
         Self::ElitePlus,
         Self::Elite,
-        Self::Silver,
+        Self::Jomez,
         Self::ATier,
         Self::BTier,
         Self::CTier,
@@ -113,17 +151,12 @@ impl Level {
             Self::Playoff => "Playoff",
             Self::ElitePlus => "Elite+",
             Self::Elite => "Elite",
-            Self::Silver => "Silver",
+            Self::Jomez => "Jomez",
             Self::ATier => "A-tier",
             Self::BTier => "B-tier",
             Self::CTier => "C-tier",
             Self::League => "League",
         }
-    }
-
-    /// Whether an event that PDGA has in the tier `listed` can be one of these.
-    pub fn includes(self, listed: Self) -> bool {
-        self == listed || (self == Self::Silver && listed == Self::ATier)
     }
 }
 
@@ -140,6 +173,17 @@ pub struct UpcomingEvent {
 }
 
 impl UpcomingEvent {
+    /// The year and month that it starts, from dates such as "May 27 - 30, 2027"
+    /// or "November 6, 2026 - January 1, 2027".
+    pub fn month(&self) -> Option<(i32, u32)> {
+        let month: chrono::Month = self.dates.split_whitespace().next()?.parse().ok()?;
+        let year = self
+            .dates
+            .split(|c: char| !c.is_ascii_digit())
+            .find(|n| n.len() == 4)?;
+        Some((year.parse().ok()?, month.number_from_month()))
+    }
+
     pub fn place(&self) -> String {
         let parts = [
             self.city.as_str(),
@@ -279,6 +323,7 @@ pub struct AdminTournament {
     pub owner_id: i32,
     pub max_picks_per_user: i32,
     pub bench_size: i32,
+    pub parent_id: Option<i32>,
     pub divisions: Vec<Division>,
     pub participants: usize,
     pub competitions: Vec<i32>,

@@ -3,6 +3,7 @@
 use crate::account::{check_password, checked_email, EMAIL_TAKEN};
 use crate::dto::{CompetitionInfo, CompetitionLevel, Division, FantasyPick, InvitationStatus};
 use crate::error::GenericError;
+use crate::parts;
 use crate::query::get_fantasy_tournament_model;
 use bcrypt::{hash, DEFAULT_COST};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
@@ -24,7 +25,7 @@ use user_competition_score_in_fantasy_tournament as user_score;
 
 type Result<T> = std::result::Result<T, GenericError>;
 
-const MAX_PICKS: i32 = 50;
+pub(crate) const MAX_PICKS: i32 = 50;
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
 pub enum CompetitionStatus {
@@ -82,6 +83,7 @@ pub struct AdminTournament {
     owner_id: i32,
     max_picks_per_user: i32,
     bench_size: i32,
+    parent_id: Option<i32>,
     divisions: Vec<Division>,
     participants: usize,
     competitions: Vec<i32>,
@@ -295,11 +297,20 @@ pub async fn overview(db: &DatabaseConnection) -> Result<Overview> {
         .await
         .map_err(db_error)?;
 
+    let subs: Vec<i32> = tournaments
+        .iter()
+        .filter(|t| t.parent_id.is_some())
+        .map(|t| t.id)
+        .collect();
+
     Ok(Overview {
         users: users
             .into_iter()
             .map(|u| AdminUser {
-                tournaments: members.iter().filter(|m| m.user_id == u.id).count(),
+                tournaments: members
+                    .iter()
+                    .filter(|m| m.user_id == u.id && !subs.contains(&m.fantasy_tournament_id))
+                    .count(),
                 sessions: sessions.iter().filter(|s| s.user_id == u.id).count(),
                 id: u.id,
                 username: u.name,
@@ -332,6 +343,7 @@ pub async fn overview(db: &DatabaseConnection) -> Result<Overview> {
                 owner_id: t.owner,
                 max_picks_per_user: t.max_picks_per_user,
                 bench_size: t.bench_size,
+                parent_id: t.parent_id,
             })
             .collect(),
         competitions: competitions
@@ -563,7 +575,13 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     }
 
     let txn = begin(db).await?;
-    let mut tournament = find_tournament(&txn, id).await?.into_active_model();
+    let tournament = find_tournament(&txn, id).await?;
+    if tournament.parent_id.is_some() && tournament.owner != new.owner_id {
+        return Err(GenericError::BadRequest(
+            "A sub-tournament has the same owner as its main tournament. Change it there",
+        ));
+    }
+    let mut tournament = tournament.into_active_model();
     find_user(&txn, new.owner_id).await?;
     let picks = fantasy_pick::Entity::find()
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
@@ -613,6 +631,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     if find_member(&txn, id, new.owner_id).await?.is_none() {
         put_member(&txn, id, new.owner_id, InvitationStatus::Accepted).await?;
     }
+    parts::sync(&txn, id).await?;
     refresh_bench(&txn, id).await?;
     commit(txn).await
 }
@@ -633,34 +652,47 @@ async fn refresh_bench(db: &impl ConnectionTrait, tournament_id: i32) -> Result<
 }
 
 pub async fn delete_tournament(db: &DatabaseConnection, id: i32) -> Result<()> {
-    use player_division_in_fantasy_tournament as player_division;
     let txn = begin(db).await?;
     find_tournament(&txn, id).await?;
+    delete_with_parts(&txn, id).await?;
+    commit(txn).await
+}
+
+pub(crate) async fn delete_with_parts(txn: &DatabaseTransaction, id: i32) -> Result<()> {
+    for sub in parts::subs_of(txn, id).await? {
+        delete_one_tournament(txn, sub.id).await?;
+    }
+    delete_one_tournament(txn, id).await?;
+    crate::placeholder::delete_unused(txn).await
+}
+
+async fn delete_one_tournament(txn: &DatabaseTransaction, id: i32) -> Result<()> {
+    use player_division_in_fantasy_tournament as player_division;
     player_trade::Entity::delete_many()
         .filter(player_trade::Column::FantasyTournamentId.eq(id))
-        .exec(&txn)
+        .exec(txn)
         .await
         .map_err(db_error)?;
     fantasy_pick::Entity::delete_many()
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
-        .exec(&txn)
+        .exec(txn)
         .await
         .map_err(db_error)?;
     user_score::Entity::delete_many()
         .filter(user_score::Column::FantasyTournamentId.eq(id))
-        .exec(&txn)
+        .exec(txn)
         .await
         .map_err(db_error)?;
     user_in_fantasy_tournament::Entity::delete_many()
         .filter(user_in_fantasy_tournament::Column::FantasyTournamentId.eq(id))
-        .exec(&txn)
+        .exec(txn)
         .await
         .map_err(db_error)?;
     // A player's division is stored once, with the first tournament that knew the
     // player, but every tournament reads it. Hand it over instead of losing it.
     let other = fantasy_tournament::Entity::find()
         .filter(fantasy_tournament::Column::Id.ne(id))
-        .one(&txn)
+        .one(txn)
         .await
         .map_err(db_error)?;
     let belongs_here = player_division::Column::FantasyTournamentId.eq(id);
@@ -671,23 +703,22 @@ pub async fn delete_tournament(db: &DatabaseConnection, id: i32) -> Result<()> {
                 Expr::value(other.id),
             )
             .filter(belongs_here)
-            .exec(&txn)
+            .exec(txn)
             .await
             .map_err(db_error)?;
     } else {
         player_division::Entity::delete_many()
             .filter(belongs_here)
-            .exec(&txn)
+            .exec(txn)
             .await
             .map_err(db_error)?;
     }
     // Divisions and links to competitions follow by cascade
     fantasy_tournament::Entity::delete_by_id(id)
-        .exec(&txn)
+        .exec(txn)
         .await
         .map_err(db_error)?;
-    crate::placeholder::delete_unused(&txn).await?;
-    commit(txn).await
+    Ok(())
 }
 
 async fn put_member(
@@ -719,7 +750,11 @@ async fn put_member(
 pub async fn set_member(db: &DatabaseConnection, tournament_id: i32, member: SetMember) -> Result<()> {
     find_tournament(db, tournament_id).await?;
     find_user(db, member.user_id).await?;
-    put_member(db, tournament_id, member.user_id, member.status).await
+    let txn = begin(db).await?;
+    parts::require_main(&txn, tournament_id).await?;
+    put_member(&txn, tournament_id, member.user_id, member.status).await?;
+    parts::sync(&txn, tournament_id).await?;
+    commit(txn).await
 }
 
 pub async fn remove_member(db: &DatabaseConnection, tournament_id: i32, user_id: i32) -> Result<()> {
@@ -729,21 +764,24 @@ pub async fn remove_member(db: &DatabaseConnection, tournament_id: i32, user_id:
             "The owner cannot be removed. Choose a new owner first",
         ));
     }
+    parts::require_main(&txn, tournament_id).await?;
     require_member(&txn, tournament_id, user_id).await?;
+    let mut all = vec![tournament_id];
+    all.extend(parts::subs_of(&txn, tournament_id).await?.iter().map(|t| t.id));
     fantasy_pick::Entity::delete_many()
-        .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(fantasy_pick::Column::FantasyTournamentId.is_in(all.clone()))
         .filter(fantasy_pick::Column::User.eq(user_id))
         .exec(&txn)
         .await
         .map_err(db_error)?;
     user_score::Entity::delete_many()
-        .filter(user_score::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(user_score::Column::FantasyTournamentId.is_in(all.clone()))
         .filter(user_score::Column::User.eq(user_id))
         .exec(&txn)
         .await
         .map_err(db_error)?;
     user_in_fantasy_tournament::Entity::delete_many()
-        .filter(user_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(user_in_fantasy_tournament::Column::FantasyTournamentId.is_in(all.clone()))
         .filter(user_in_fantasy_tournament::Column::UserId.eq(user_id))
         .exec(&txn)
         .await
@@ -909,6 +947,8 @@ pub async fn set_score(db: &DatabaseConnection, tournament_id: i32, new: SetScor
             competition_id: Set(new.competition_id),
             pdga_number: Set(new.pdga_number),
             manual: Set(true),
+            placement: Set(None),
+            tied_with: Set(None),
         }
         .insert(&txn)
         .await

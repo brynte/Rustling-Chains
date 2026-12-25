@@ -14,6 +14,9 @@ pub struct Model {
     pub pdga_number: i32,
     /// Set by an admin; the automatic calculation leaves it alone
     pub manual: bool,
+    /// What the score was counted from, when it was not set by an admin
+    pub placement: Option<i32>,
+    pub tied_with: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

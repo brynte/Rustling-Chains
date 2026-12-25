@@ -11,6 +11,10 @@ pub struct Model {
     pub owner: i32,
     pub max_picks_per_user: i32,
     pub bench_size: i32,
+    /// The points, as JSON; none means the standard ones
+    pub scoring: Option<String>,
+    /// The main tournament, when this is a part of one
+    pub parent_id: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]
