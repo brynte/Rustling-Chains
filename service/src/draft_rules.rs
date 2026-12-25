@@ -1,10 +1,12 @@
 //! The rules of a draft, without the database: whose turn it is, who may take
-//! whom, and what an auction costs.
+//! whom, and what an auction costs. The web app has this file too, for its practice
+//! drafts, and gives it a `Division` and a `GenericError` of its own.
 
 use crate::dto::Division;
 use crate::error::GenericError;
 use rand::seq::SliceRandom;
 use rand::Rng;
+#[cfg(feature = "schema")]
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +14,8 @@ type Result<T> = std::result::Result<T, GenericError>;
 
 const LONGEST: i64 = 7 * 24 * 3600;
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum DraftModel {
     /// Every other round backwards
     Snake,
@@ -29,7 +32,8 @@ pub enum DraftModel {
     Auction,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum OrderBy {
     Random,
     /// Last in the standings first
@@ -38,7 +42,8 @@ pub enum OrderBy {
     Manual,
 }
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 pub struct DraftSettings {
     pub model: DraftModel,
     pub order_by: OrderBy,
@@ -143,7 +148,8 @@ impl DraftSettings {
     }
 }
 
-#[derive(Serialize, Deserialize, JsonSchema, Clone, Copy, Debug, PartialEq)]
+#[cfg_attr(feature = "schema", derive(JsonSchema))]
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq)]
 pub enum DraftStatus {
     Running,
     Paused,
@@ -617,7 +623,7 @@ impl Draft {
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, feature = "schema"))]
 mod tests {
     use super::*;
     use Division::{FPO, MPO};

@@ -16,7 +16,29 @@ mod create_dialog;
 mod division_fields;
 mod draft_page;
 mod draft_plan;
+/// The server's own, for practice drafts.
+#[allow(dead_code)]
+#[path = "../../service/src/draft_rules.rs"]
+mod draft_rules;
 mod draft_setup;
+/// What `draft_rules` needs, under the names that the server has.
+mod dto {
+    pub use crate::types::Division;
+}
+mod error {
+    #[derive(Debug)]
+    pub enum GenericError {
+        BadRequest(&'static str),
+        Conflict(&'static str),
+    }
+
+    impl GenericError {
+        pub fn text(self) -> String {
+            let (Self::BadRequest(text) | Self::Conflict(text)) = self;
+            text.to_owned()
+        }
+    }
+}
 mod event_picker;
 mod invite_dialog;
 mod league;
@@ -27,6 +49,7 @@ mod live;
 mod login_form;
 mod notice;
 mod notifications;
+mod pick_order;
 mod picks;
 mod player_page;
 mod points_page;

@@ -87,6 +87,7 @@ impl Setup {
         participants: &[Participant],
         pool: Option<&[PoolPlayer]>,
         busy: bool,
+        practice: bool,
     ) -> Option<(StartDraft, Option<(DateTime<Utc>, bool)>)> {
         let plan = page.planned.as_ref();
         if self.planned != plan.map(|p| p.starts_at) {
@@ -293,6 +294,18 @@ impl Setup {
             } else {
                 widgets::muted(ui, &text);
             }
+        }
+        if practice {
+            ui.add_space(6.0);
+            let ready = enough && participants.len() >= 2;
+            let start = ui.add_enabled(ready, widgets::primary_button("Start the practice draft"));
+            return start.clicked().then(|| {
+                let draft = StartDraft {
+                    settings: self.settings.clone(),
+                    remove_picks: false,
+                };
+                (draft, None)
+            });
         }
         ui.horizontal_wrapped(|ui| {
             ui.label("Add everyone who played in event");

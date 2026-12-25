@@ -1,16 +1,18 @@
 //! The draft: the owner's settings before it, the players and the clock while
-//! it goes on, and the teams.
+//! it goes on, and the teams. A practice draft is the same page, where everything
+//! that is done goes to `Practice` instead of the server.
 
 use crate::api::{Api, Load, Submit};
 use crate::draft_plan;
 use crate::draft_setup::Setup;
+use crate::pick_order;
 use crate::portrait::portrait;
+use crate::practice::{Act, Practice, Table};
 use crate::route::Route;
 use crate::status::countdown;
 use crate::theme;
 use crate::types::{
-    Division, Draft, DraftModel, DraftPageData, DraftStatus, Participant, PlannedDraft, PoolPlayer,
-    Tournament,
+    Division, Draft, DraftPageData, DraftStatus, Participant, PlannedDraft, PoolPlayer, Tournament, User,
 };
 use crate::widgets::{self, Cx};
 use egui::{Color32, RichText, Ui};
@@ -31,7 +33,7 @@ const TABS: [(Tab, &str); 4] = [
     (Tab::Players, "Players"),
     (Tab::Wishes, "My list"),
     (Tab::Teams, "Teams"),
-    (Tab::Picks, "Picks"),
+    (Tab::Picks, "Pick order"),
 ];
 
 #[derive(Clone, Copy, PartialEq)]
@@ -64,6 +66,8 @@ pub struct DraftPage {
     tab: Tab,
     /// The other column on a wide page.
     side: Tab,
+    /// When the draft is over.
+    done: Tab,
     search: String,
     hide_taken: bool,
     division: Option<Division>,
@@ -74,6 +78,11 @@ pub struct DraftPage {
     confirm: Option<Confirm>,
     /// Where the player in the dialog is to go.
     roster: usize,
+    /// When this is only a practice draft.
+    practice: Option<Practice>,
+    now: f64,
+    /// The clock has been brought into view since the draft began.
+    in_view: bool,
 }
 
 impl DraftPage {
@@ -96,6 +105,7 @@ impl DraftPage {
             again: false,
             tab: Tab::Players,
             side: Tab::Teams,
+            done: Tab::Picks,
             search: String::new(),
             hide_taken: false,
             division: None,
@@ -104,7 +114,63 @@ impl DraftPage {
             bid_for: (0, 0),
             confirm: None,
             roster: 0,
+            practice: None,
+            now: 0.0,
+            in_view: false,
         }
+    }
+
+    /// Against the computer. Nothing of it is saved.
+    pub fn practice(cx: &Cx, id: i32) -> Self {
+        let seed = chrono::Utc::now().timestamp_micros() as u64;
+        Self {
+            practice: Some(Practice::new(seed)),
+            ..Self::new(cx, id)
+        }
+    }
+
+    /// The latest draft, which may be over.
+    fn current(&self) -> Option<&Draft> {
+        match &self.practice {
+            Some(p) => p.view.as_ref(),
+            None => self.page.ok().and_then(|p| p.draft.as_ref()),
+        }
+    }
+
+    fn act(&mut self, cx: &Cx, act: Act) {
+        if let Some(practice) = &mut self.practice {
+            let table = Table {
+                me: cx.me,
+                wishes: &self.wishes,
+                players: self.players.ok().map_or(&[], |p| p.as_slice()),
+                now: self.now,
+            };
+            self.submit.error = practice.act(act, &table).err();
+            if self.submit.error.is_none() {
+                self.confirm = None;
+                self.again = false;
+            }
+            return;
+        }
+        let (rest, body) = match act {
+            Act::Choose {
+                player,
+                division,
+                roster,
+                bid,
+            } => {
+                let bid = self.current().is_some_and(Draft::is_auction).then_some(bid);
+                let body = json!({"pdga_number": player, "division": division, "roster": roster, "bid": bid});
+                ("/pick", Some(body))
+            }
+            Act::Bid { player, amount } => ("/bid", Some(json!({"pdga_number": player, "amount": amount}))),
+            Act::Pause => ("/control/pause", None),
+            Act::Resume => ("/control/resume", None),
+            Act::Undo => ("/control/undo", None),
+            Act::Hurry => ("/control/hurry", None),
+            Act::Cancel => ("/control/cancel", None),
+        };
+        self.submit.start(cx.api.post(&self.path(rest), body.as_ref()));
     }
 
     fn path(&self, rest: &str) -> String {
@@ -118,6 +184,7 @@ impl DraftPage {
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
         let now = ui.input(|i| i.time);
+        self.now = now;
         self.tournament.poll(cx.api);
         self.participants.poll(cx.api);
         self.players.poll(cx.api);
@@ -141,6 +208,17 @@ impl DraftPage {
             self.reload(cx.api, now);
         }
         self.save_wishes.poll(cx.api);
+        if let Some(practice) = &mut self.practice {
+            // The real list stays as it is
+            self.wishes_changed = false;
+            practice.go_on(&Table {
+                me: cx.me,
+                wishes: &self.wishes,
+                players: self.players.ok().map_or(&[], |p| p.as_slice()),
+                now,
+            });
+            self.arrived = now;
+        }
         if self.wishes_changed && !self.save_wishes.busy() {
             self.wishes_changed = false;
             let path = self.path("/wishes");
@@ -151,15 +229,30 @@ impl DraftPage {
         }
 
         ui.horizontal_wrapped(|ui| {
-            ui.heading("Draft");
+            ui.heading(if self.practice.is_some() {
+                "Practice draft"
+            } else {
+                "Draft"
+            });
             if let Some(t) = self.tournament.ok() {
                 widgets::muted(ui, &t.name);
             }
-            if ui.link("Practice against the computer").clicked() {
+            if self.practice.is_some() {
+                if ui.link("To the real draft").clicked() {
+                    *cx.go = Some(Route::Draft(self.id));
+                }
+            } else if ui.link("Practice against the computer").clicked() {
                 *cx.go = Some(Route::Practice(self.id));
             }
         });
-        let control = self.tournament.ok().is_some_and(|t| cx.controls(t.owner_id));
+        if self.practice.is_some() {
+            widgets::muted(
+                ui,
+                "Just like the real draft, but the computer picks for the others and nothing is saved.",
+            );
+        }
+        let control =
+            self.practice.is_some() || self.tournament.ok().is_some_and(|t| cx.controls(t.owner_id));
         let running = match self.page.get() {
             None => {
                 ui.spinner();
@@ -171,12 +264,14 @@ impl DraftPage {
                 None
             }
             Some(Ok(page)) => {
-                if let Some(main) = page.going_on_in {
+                if let Some(main) = page.going_on_in.filter(|_| self.practice.is_none()) {
                     *cx.go = Some(Route::Draft(main));
                     return;
                 }
-                let page = page.clone();
-                if let Some(plan) = &page.planned {
+                let mut page = page.clone();
+                if self.practice.is_some() {
+                    page.draft = self.current().cloned();
+                } else if let Some(plan) = &page.planned {
                     self.planned(ui, cx, plan, control);
                 }
                 match &page.draft {
@@ -190,6 +285,15 @@ impl DraftPage {
                 )
             }
         };
+        if self.practice.is_some() {
+            if self.page.ok().is_none() && now - self.asked > 6.0 {
+                self.reload(cx.api, now);
+            }
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+            self.confirm_dialog(ui.ctx(), cx);
+            return;
+        }
         // Often while something can happen, and never two at a time.
         let every = if running == Some(true) { 2.0 } else { 6.0 };
         if now - self.asked >= every && (self.arrived >= self.asked || now - self.asked > 20.0) {
@@ -237,6 +341,7 @@ impl DraftPage {
     }
 
     fn before(&mut self, ui: &mut Ui, cx: &mut Cx, page: &DraftPageData, control: bool) {
+        self.in_view = false;
         if !control {
             widgets::muted(
                 ui,
@@ -255,13 +360,50 @@ impl DraftPage {
         if self.again && ui.button("Show the latest draft").clicked() {
             self.again = false;
         }
-        let participants = self.participants.ok().map_or(&[][..], |p| p.as_slice());
+        let real = self.participants.ok().map_or(&[][..], |p| p.as_slice());
+        let mut everyone = Vec::new();
+        if let Some(practice) = self
+            .practice
+            .as_mut()
+            .filter(|_| self.participants.ok().is_some())
+        {
+            let me = User {
+                id: cx.me,
+                username: cx.user.username.clone(),
+            };
+            everyone = practice.participants(real, me);
+            widgets::section(ui, "Participants");
+            ui.horizontal(|ui| {
+                ui.label("Extra participants");
+                let least = if real.len() < 2 { 1 } else { 0 };
+                let extra = practice.computers.get_or_insert(least);
+                ui.add(egui::DragValue::new(extra).range(least..=14));
+            });
+            let names: Vec<&str> = everyone.iter().map(|p| p.user.username.as_str()).collect();
+            widgets::muted(ui, &names.join(", "));
+        }
+        let participants = if self.practice.is_some() { &everyone } else { real };
         let pool = self.players.ok().map(|p| p.as_slice());
-        let start = self
-            .setup
-            .show(ui, cx, self.id, page, participants, pool, self.submit.busy());
+        let start = self.setup.show(
+            ui,
+            cx,
+            self.id,
+            page,
+            participants,
+            pool,
+            self.submit.busy(),
+            self.practice.is_some(),
+        );
         if let Some(e) = &self.submit.error {
             widgets::error(ui, e);
+        }
+        let mut start = start;
+        if let Some(practice) = &mut self.practice {
+            if let Some((draft, _)) = start.take() {
+                let begun = practice.start(draft.settings, &page.rosters, everyone, self.now);
+                self.submit.error = begun.err();
+                self.again = false;
+            }
         }
         if let Some((draft, at)) = start {
             self.planning = at.is_some();
@@ -303,9 +445,11 @@ impl DraftPage {
             latest(ui, cx, d);
         }
         if d.status == DraftStatus::Done {
-            self.teams(ui, cx, d);
-            widgets::section(ui, "All picks");
-            picks(ui, cx.api, d);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.done, Tab::Picks, "Pick order");
+                ui.selectable_value(&mut self.done, Tab::Teams, "Teams");
+            });
+            self.tab_list(ui, cx, Some(d), self.done);
             return;
         }
         self.lists(ui, cx, Some(d));
@@ -329,7 +473,7 @@ impl DraftPage {
             (_, _, Some(id)) => (theme::INFO, format!("{} is picking", name(id))),
             _ => (theme::INFO, "Waiting".to_owned()),
         };
-        egui::Frame::new()
+        let shown = egui::Frame::new()
             .fill(color)
             .corner_radius(8)
             .inner_margin(egui::Margin::symmetric(14, 10))
@@ -340,8 +484,12 @@ impl DraftPage {
                 ui.label(white(title).strong().size(18.0));
                 if d.status == DraftStatus::Done {
                     ui.label(white(
-                        "The players are in everyone's picks. Trading follows the windows from now on."
-                            .into(),
+                        if self.practice.is_some() {
+                            "This was only practice, so nobody has got any players."
+                        } else {
+                            "The players are in everyone's picks. Trading follows the windows from now on."
+                        }
+                        .into(),
                     ));
                     return;
                 }
@@ -373,6 +521,10 @@ impl DraftPage {
                 }
                 self.bidding(ui, cx, d);
             });
+        // The settings before it were longer, and may have been scrolled
+        if !std::mem::replace(&mut self.in_view, true) {
+            shown.response.scroll_to_me(Some(egui::Align::TOP));
+        }
     }
 
     fn bidding(&mut self, ui: &mut Ui, cx: &mut Cx, d: &Draft) {
@@ -411,9 +563,8 @@ impl DraftPage {
             ui.label(RichText::new(format!("At most {max}")).color(Color32::WHITE));
         });
         if let Some(amount) = send {
-            let body = json!({"pdga_number": lot.pdga_number, "amount": amount});
-            let path = self.path("/bid");
-            self.submit.start(cx.api.post(&path, Some(&body)));
+            let player = lot.pdga_number;
+            self.act(cx, Act::Bid { player, amount });
         }
     }
 
@@ -430,7 +581,7 @@ impl DraftPage {
                     }
                     DraftStatus::Running => {
                         if ui.button("Pause").clicked() {
-                            action = Some("pause");
+                            action = Some(Act::Pause);
                         }
                         let hurry = if d.lot.is_some() {
                             "Sell now"
@@ -444,18 +595,18 @@ impl DraftPage {
                             .on_hover_text("Does what happens when the time is up")
                             .clicked()
                         {
-                            action = Some("hurry");
+                            action = Some(Act::Hurry);
                         }
                     }
                     DraftStatus::Paused => {
                         if ui.add(widgets::primary_button("Go on")).clicked() {
-                            action = Some("resume");
+                            action = Some(Act::Resume);
                         }
                     }
                 }
                 let undo = !d.picks.is_empty() || d.lot.is_some();
                 if ui.add_enabled(undo, egui::Button::new("Undo")).clicked() {
-                    action = Some("undo");
+                    action = Some(Act::Undo);
                 }
                 if ui.button("Cancel draft").clicked() {
                     self.submit.error = None;
@@ -464,8 +615,7 @@ impl DraftPage {
             });
         });
         if let Some(action) = action {
-            let path = self.path(&format!("/control/{action}"));
-            self.submit.start(cx.api.post(&path, None::<&()>));
+            self.act(cx, action);
         }
     }
 
@@ -518,6 +668,8 @@ impl DraftPage {
             .max_height(height)
             .min_scrolled_height(height)
             .auto_shrink([false, true])
+            // The latest picks come last
+            .stick_to_bottom(tab == Tab::Picks)
             .show(ui, |ui| {
                 // Room for the scroll bar
                 ui.set_width(ui.available_width() - 10.0);
@@ -530,7 +682,7 @@ impl DraftPage {
             (Tab::Players, _) => self.player_list(ui, cx, d),
             (Tab::Wishes, _) => self.wish_list(ui, cx, d),
             (Tab::Teams, Some(d)) => self.teams(ui, cx, d),
-            (Tab::Picks, Some(d)) => picks(ui, cx.api, d),
+            (Tab::Picks, Some(d)) => picks(ui, cx, d),
             _ => {}
         }
     }
@@ -550,7 +702,7 @@ impl DraftPage {
         let Some(page) = self.page.ok() else {
             return Vec::new();
         };
-        let rosters = match &page.draft {
+        let rosters = match self.current() {
             Some(d) if !self.again => &d.rosters,
             _ => &page.rosters,
         };
@@ -674,7 +826,12 @@ impl DraftPage {
     fn wish_list(&mut self, ui: &mut Ui, cx: &mut Cx, d: Option<&Draft>) {
         widgets::muted(
             ui,
-            "Only you see this list. If you run out of time, the first one who is free is picked.",
+            if self.practice.is_some() {
+                "If you run out of time, the first one who is free is picked. This is a copy of your own \
+                 list: changes here are not saved."
+            } else {
+                "Only you see this list. If you run out of time, the first one who is free is picked."
+            },
         );
         if let Some(e) = &self.save_wishes.error {
             widgets::error(ui, e);
@@ -779,7 +936,7 @@ impl DraftPage {
 
     fn confirm_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
         let Some(confirm) = self.confirm else { return };
-        let draft = self.page.ok().and_then(|p| p.draft.clone());
+        let draft = self.current().cloned();
         let Some(d) = draft.filter(|d| d.status != DraftStatus::Done) else {
             self.confirm = None;
             return;
@@ -795,8 +952,7 @@ impl DraftPage {
                     widgets::dialog_buttons(ui, "Remove the draft", true, busy)
                 });
                 if send {
-                    let path = self.path("/control/cancel");
-                    self.submit.start(cx.api.post(&path, None::<&()>));
+                    self.act(cx, Act::Cancel);
                 } else if (no || close) && !busy {
                     self.confirm = None;
                 }
@@ -857,14 +1013,13 @@ impl DraftPage {
                     widgets::dialog_buttons(ui, button, !open.is_empty(), busy)
                 });
                 if send {
-                    let body = json!({
-                        "pdga_number": number,
-                        "division": division,
-                        "roster": self.roster,
-                        "bid": auction.then_some(self.first_bid),
-                    });
-                    let path = self.path("/pick");
-                    self.submit.start(cx.api.post(&path, Some(&body)));
+                    let act = Act::Choose {
+                        player: number,
+                        division,
+                        roster: self.roster,
+                        bid: self.first_bid,
+                    };
+                    self.act(cx, act);
                 } else if (no || close) && !busy {
                     self.confirm = None;
                 }
@@ -916,37 +1071,28 @@ fn latest(ui: &mut Ui, cx: &Cx, d: &Draft) {
         });
 }
 
-/// The latest first.
-fn picks(ui: &mut Ui, api: &Api, d: &Draft) {
-    if d.picks.is_empty() {
-        widgets::muted(ui, "No picks yet.");
-    }
-    let round = d.teams.len().max(1);
-    for (i, p) in d.picks.iter().enumerate().rev() {
-        let price = p.price.map_or(String::new(), |p| format!(" for {p}"));
-        let to = d
-            .roster_name(p.roster)
-            .map_or(String::new(), |r| format!(" to {r}"));
-        // Nobody has turns of their own in an auction
-        let number = if d.settings.model == DraftModel::Auction {
-            format!("{}", i + 1)
-        } else {
-            format!("{}.{}", i / round + 1, i % round + 1)
-        };
-        ui.horizontal(|ui| {
-            ui.label(RichText::new(number).color(theme::MUTED).monospace());
-            portrait(ui, api, p.pdga_number, 28.0);
-            ui.add(
-                egui::Label::new(format!(
-                    "{}: {} ({}){to}{price}",
-                    d.name(p.user_id),
-                    p.player,
-                    p.division.label()
-                ))
-                .wrap(),
-            );
-        });
-    }
+/// All of them in the order they were made.
+fn picks(ui: &mut Ui, cx: &Cx, d: &Draft) {
+    let rows = d.picks.iter().map(|p| {
+        let mut about = p.division.label().to_owned();
+        if let Some(roster) = d.roster_name(p.roster) {
+            about += &format!(" · to {roster}");
+        }
+        if let Some(price) = p.price {
+            about += &format!(" · for {price}");
+        }
+        let mine = p.user_id == cx.me;
+        pick_order::Row {
+            player: p.pdga_number,
+            name: &p.player,
+            about,
+            who: if mine { "you" } else { d.name(p.user_id) }.to_owned(),
+            mine,
+        }
+    });
+    // Nobody has turns of their own in an auction
+    let teams = (!d.is_auction()).then_some(d.teams.len());
+    pick_order::show(ui, cx.api, teams, rows);
 }
 
 /// `gone` when nobody can get the player any more; `taken` tells who has.

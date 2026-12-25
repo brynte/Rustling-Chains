@@ -13,7 +13,6 @@ use crate::notifications::{NotificationsPage, INBOX};
 use crate::picks::PicksPage;
 use crate::player_page::PlayerPage;
 use crate::points_page::PointsPage;
-use crate::practice::PracticePage;
 use crate::report_page::ReportPage;
 use crate::route::{invite_token, reset_token, Route};
 use crate::rules_page::RulesPage;
@@ -48,7 +47,6 @@ enum Page {
     Bids(BidsPage),
     Trades(TradesPage),
     Chat(ChatPage),
-    Practice(PracticePage),
     Report(ReportPage),
     Player(PlayerPage),
     Account(AccountPage),
@@ -417,7 +415,7 @@ impl eframe::App for App {
             Route::Bids(id) => Page::Bids(BidsPage::new(&cx, id)),
             Route::Trades(id) => Page::Trades(TradesPage::new(&cx, id)),
             Route::Chat(id) => Page::Chat(ChatPage::new(&cx, id)),
-            Route::Practice(id) => Page::Practice(PracticePage::new(&cx, id)),
+            Route::Practice(id) => Page::Draft(DraftPage::practice(&cx, id)),
             Route::Report {
                 tournament,
                 competition,
@@ -470,7 +468,6 @@ impl eframe::App for App {
                                     Page::Bids(p) => p.show(ui, &mut cx),
                                     Page::Trades(p) => p.show(ui, &mut cx),
                                     Page::Chat(p) => p.show(ui, &mut cx),
-                                    Page::Practice(p) => p.show(ui, &mut cx),
                                     Page::Report(p) => p.show(ui, &mut cx),
                                     Page::Player(p) => p.show(ui, &mut cx),
                                 }
