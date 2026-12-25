@@ -16,21 +16,25 @@ use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use account::*;
 use admin::*;
 use authenticate::*;
-use mutation::*;
 use draft::*;
+use invitation::*;
+use live::*;
+use mutation::*;
 use notifications::*;
 use parts::*;
 use placeholder::*;
 use query::*;
 use scoring::*;
-use settings::*;
 use service::*;
+use settings::*;
 
 pub mod account;
 pub mod admin;
 pub mod authenticate;
-pub mod mutation;
 pub mod draft;
+pub mod invitation;
+pub mod live;
+pub mod mutation;
 pub mod notifications;
 pub mod parts;
 pub mod placeholder;
@@ -111,6 +115,11 @@ pub fn routes() -> Vec<Route> {
         set_settings,
         add_sub_tournament,
         remove_sub_tournament,
+        get_live,
+        invite_by_email,
+        get_invitations,
+        withdraw_invitation,
+        claim_invitation,
         get_scoring,
         set_scoring,
         connect_placeholder,

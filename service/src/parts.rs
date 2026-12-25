@@ -30,7 +30,10 @@ pub struct Parts {
 
 impl From<fantasy_tournament::Model> for Part {
     fn from(t: fantasy_tournament::Model) -> Self {
-        Self { id: t.id, name: t.name }
+        Self {
+            id: t.id,
+            name: t.name,
+        }
     }
 }
 

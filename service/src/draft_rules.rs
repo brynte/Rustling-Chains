@@ -50,6 +50,27 @@ pub struct DraftSettings {
     pub bid_seconds: i64,
     /// For each participant in an auction
     pub budget: i32,
+    /// Also fill the rosters of the sub-tournaments
+    #[serde(default)]
+    pub all_rosters: bool,
+    /// Then a player can be picked once for each of them, or only once in all
+    #[serde(default)]
+    pub share_players: bool,
+}
+
+/// What each participant fills in one of the tournaments of the draft.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+pub struct Roster {
+    pub tournament: i32,
+    pub slots: i32,
+    pub divisions: Vec<Division>,
+}
+
+impl Roster {
+    /// How many players each participant gets.
+    pub fn size(&self) -> i32 {
+        self.slots * self.divisions.len() as i32
+    }
 }
 
 impl DraftSettings {
@@ -88,6 +109,9 @@ pub struct Made {
     pub user: i32,
     pub player: i32,
     pub division: Division,
+    /// 0 is the tournament of the draft, and then come its `subs`
+    #[serde(default)]
+    pub roster: usize,
     pub slot: i32,
     /// Only in an auction
     pub price: Option<i32>,
@@ -100,6 +124,8 @@ pub struct Made {
 pub struct Lot {
     pub player: i32,
     pub division: Division,
+    #[serde(default)]
+    pub roster: usize,
     pub bid: i32,
     pub bidder: i32,
 }
@@ -112,6 +138,9 @@ pub struct Draft {
     /// How many each gets in every division
     pub slots: i32,
     pub divisions: Vec<Division>,
+    /// The other rosters that are filled in the same draft
+    #[serde(default)]
+    pub subs: Vec<Roster>,
     pub status: DraftStatus,
     /// The first round
     pub order: Vec<i32>,
@@ -172,16 +201,18 @@ impl Draft {
         order: Vec<i32>,
         slots: i32,
         divisions: Vec<Division>,
+        subs: Vec<Roster>,
         started: i64,
         rng: &mut impl Rng,
     ) -> Self {
-        let rounds = slots as usize * divisions.len();
+        let rounds = slots as usize * divisions.len() + subs.iter().map(|r| r.size() as usize).sum::<usize>();
         Self {
             started,
             turns: turns(settings.model, &order, rounds, rng),
             settings,
             slots,
             divisions,
+            subs,
             status: DraftStatus::Running,
             order,
             turn: 0,
@@ -196,18 +227,44 @@ impl Draft {
         self.settings.model == DraftModel::Auction
     }
 
-    /// Empty slots of a participant in a division.
-    pub fn free(&self, user: i32, division: Division) -> i32 {
+    fn divisions_of(&self, roster: usize) -> &[Division] {
+        match roster {
+            0 => &self.divisions,
+            n => self.subs.get(n - 1).map_or(&[], |r| &r.divisions),
+        }
+    }
+
+    /// Every division of every roster.
+    fn places(&self) -> Vec<(usize, Division)> {
+        (0..=self.subs.len())
+            .flat_map(|r| self.divisions_of(r).iter().map(move |d| (r, *d)))
+            .collect()
+    }
+
+    /// Whether a player in this division has a place in the draft.
+    pub fn has_division(&self, division: Division) -> bool {
+        self.places().iter().any(|(_, d)| *d == division)
+    }
+
+    /// Empty slots of a participant in a division of a roster.
+    pub fn free(&self, user: i32, roster: usize, division: Division) -> i32 {
+        if !self.divisions_of(roster).contains(&division) {
+            return 0;
+        }
+        let slots = match roster {
+            0 => self.slots,
+            n => self.subs[n - 1].slots,
+        };
         let has = self
             .picks
             .iter()
-            .filter(|p| p.user == user && p.division == division)
+            .filter(|p| p.user == user && p.roster == roster && p.division == division)
             .count();
-        self.slots - has as i32
+        slots - has as i32
     }
 
     pub fn empty(&self, user: i32) -> i32 {
-        self.divisions.iter().map(|d| self.free(user, *d)).sum()
+        self.places().iter().map(|(r, d)| self.free(user, *r, *d)).sum()
     }
 
     fn active(&self, user: i32) -> bool {
@@ -265,8 +322,10 @@ impl Draft {
         (self.money(user) - (self.empty(user) - 1).max(0)).max(0)
     }
 
-    pub fn is_taken(&self, player: i32) -> bool {
-        self.picks.iter().any(|p| p.player == player) || self.lot.as_ref().is_some_and(|l| l.player == player)
+    pub fn is_taken(&self, player: i32, roster: usize) -> bool {
+        let same = |p: i32, r: usize| p == player && (r == roster || !self.settings.share_players);
+        self.picks.iter().any(|p| same(p.player, p.roster))
+            || self.lot.as_ref().is_some_and(|l| same(l.player, l.roster))
     }
 
     fn require_running(&self) -> Result<()> {
@@ -307,19 +366,20 @@ impl Draft {
         before != self.on_clock()
     }
 
-    fn give(&mut self, user: i32, player: i32, division: Division, price: Option<i32>) {
+    fn give(&mut self, user: i32, player: i32, roster: usize, division: Division, price: Option<i32>) {
         let slot = (1..)
             .find(|s| {
                 !self
                     .picks
                     .iter()
-                    .any(|p| p.user == user && p.division == division && p.slot == *s)
+                    .any(|p| p.user == user && p.roster == roster && p.division == division && p.slot == *s)
             })
             .unwrap_or(1);
         self.picks.push(Made {
             user,
             player,
             division,
+            roster,
             slot,
             price,
             turn: self.turn,
@@ -330,7 +390,14 @@ impl Draft {
     }
 
     /// Picks the player, or puts them up with a first bid in an auction.
-    pub fn choose(&mut self, user: i32, player: i32, division: Division, bid: i32) -> Result<()> {
+    pub fn choose(
+        &mut self,
+        user: i32,
+        player: i32,
+        roster: usize,
+        division: Division,
+        bid: i32,
+    ) -> Result<()> {
         self.require_running()?;
         if self.lot.is_some() {
             return Err(GenericError::Conflict("A player is being bid for already"));
@@ -338,14 +405,16 @@ impl Draft {
         if self.on_clock() != Some(user) {
             return Err(GenericError::Conflict("It is not your turn"));
         }
-        if self.is_taken(player) {
+        if self.is_taken(player, roster) {
             return Err(GenericError::Conflict("That player is taken"));
         }
-        if self.free(user, division) <= 0 {
-            return Err(GenericError::Conflict("You have no empty slot in that division"));
+        if self.free(user, roster, division) <= 0 {
+            return Err(GenericError::Conflict(
+                "You have no empty slot in that division of the roster",
+            ));
         }
         if !self.is_auction() {
-            self.give(user, player, division, None);
+            self.give(user, player, roster, division, None);
             return Ok(());
         }
         if !(1..=self.highest_bid(user)).contains(&bid) {
@@ -354,6 +423,7 @@ impl Draft {
         self.lot = Some(Lot {
             player,
             division,
+            roster,
             bid,
             bidder: user,
         });
@@ -366,7 +436,7 @@ impl Draft {
             lot.bidder != user
                 && self.order.contains(&user)
                 && !self.gone.contains(&user)
-                && self.free(user, lot.division) > 0
+                && self.free(user, lot.roster, lot.division) > 0
                 && self.highest_bid(user) > lot.bid
         })
     }
@@ -379,7 +449,7 @@ impl Draft {
 
     fn sell(&mut self) {
         if let Some(lot) = self.lot.take() {
-            self.give(lot.bidder, lot.player, lot.division, Some(lot.bid));
+            self.give(lot.bidder, lot.player, lot.roster, lot.division, Some(lot.bid));
         }
     }
 
@@ -418,26 +488,29 @@ impl Draft {
         let Some(user) = self.on_clock() else {
             return Ok(());
         };
-        let fits = |(player, division): &&(i32, Division)| {
-            !self.is_taken(*player) && self.divisions.contains(division) && self.free(user, *division) > 0
-        };
-        let wished = wishes
-            .iter()
-            .find_map(|w| pool.iter().filter(|(p, _)| p == w).find(fits));
-        // Otherwise in the division with the most empty slots
-        let mut divisions = self.divisions.clone();
-        divisions.sort_by_key(|d| std::cmp::Reverse(self.free(user, *d)));
-        let best = || {
-            divisions
+        // Where there are the most empty slots first
+        let mut places = self.places();
+        places.sort_by_key(|(r, d)| std::cmp::Reverse(self.free(user, *r, *d)));
+        places.retain(|(r, d)| self.free(user, *r, *d) > 0);
+        let wished = wishes.iter().find_map(|w| {
+            places
                 .iter()
-                .find_map(|d| pool.iter().filter(|(_, division)| division == d).find(fits))
+                .find(|(r, d)| pool.contains(&(*w, *d)) && !self.is_taken(*w, *r))
+                .map(|(r, d)| (*w, *r, *d))
+        });
+        let best = || {
+            places.iter().find_map(|(r, d)| {
+                pool.iter()
+                    .find(|(p, division)| division == d && !self.is_taken(*p, *r))
+                    .map(|(p, _)| (*p, *r, *d))
+            })
         };
-        let Some(&(player, division)) = wished.or_else(best) else {
+        let Some((player, roster, division)) = wished.or_else(best) else {
             // Nobody is left to pick. The owner has to add players.
             self.status = DraftStatus::Paused;
             return Ok(());
         };
-        self.choose(user, player, division, 1)
+        self.choose(user, player, roster, division, 1)
     }
 
     /// Takes back the bidding, or else the latest pick.
@@ -479,9 +552,19 @@ mod tests {
             seconds: Some(60),
             bid_seconds: 10,
             budget: 10,
+            all_rosters: false,
+            share_players: false,
         };
         let order = (1..=users).collect();
-        Draft::new(settings, order, slots, divisions.to_vec(), 0, &mut rand::thread_rng())
+        Draft::new(
+            settings,
+            order,
+            slots,
+            divisions.to_vec(),
+            vec![],
+            0,
+            &mut rand::thread_rng(),
+        )
     }
 
     fn sequence(mut d: Draft) -> Vec<i32> {
@@ -489,7 +572,7 @@ mod tests {
         while let Some(user) = d.on_clock() {
             let coming = d.coming(1);
             order.push(user);
-            d.choose(user, order.len() as i32, MPO, 1).unwrap();
+            d.choose(user, order.len() as i32, 0, MPO, 1).unwrap();
             assert_eq!(coming.first().copied(), d.on_clock());
         }
         assert!(d.status == DraftStatus::Done);
@@ -523,14 +606,14 @@ mod tests {
     #[test]
     fn refuses() {
         let mut d = draft(DraftModel::Snake, 2, 1, &[MPO, FPO]);
-        assert!(d.choose(2, 9, MPO, 1).is_err());
-        d.choose(1, 9, MPO, 1).unwrap();
-        assert!(d.choose(2, 9, MPO, 1).is_err());
-        d.choose(2, 8, MPO, 1).unwrap();
+        assert!(d.choose(2, 9, 0, MPO, 1).is_err());
+        d.choose(1, 9, 0, MPO, 1).unwrap();
+        assert!(d.choose(2, 9, 0, MPO, 1).is_err());
+        d.choose(2, 8, 0, MPO, 1).unwrap();
         // The division is full
-        assert!(d.choose(2, 7, MPO, 1).is_err());
+        assert!(d.choose(2, 7, 0, MPO, 1).is_err());
         d.status = DraftStatus::Paused;
-        assert!(d.choose(2, 7, FPO, 1).is_err());
+        assert!(d.choose(2, 7, 0, FPO, 1).is_err());
     }
 
     #[test]
@@ -538,12 +621,12 @@ mod tests {
         let mut d = draft(DraftModel::Snake, 2, 2, &[MPO]);
         assert!(d.undo().is_err());
         for (user, player) in [(1, 1), (2, 2), (2, 3)] {
-            d.choose(user, player, MPO, 1).unwrap();
+            d.choose(user, player, 0, MPO, 1).unwrap();
         }
         d.undo().unwrap();
         assert_eq!(d.on_clock(), Some(2));
         assert_eq!(d.picks.len(), 2);
-        d.choose(2, 5, MPO, 1).unwrap();
+        d.choose(2, 5, 0, MPO, 1).unwrap();
         assert_eq!(d.picks[2].slot, 2);
     }
 
@@ -568,8 +651,8 @@ mod tests {
         let mut d = draft(DraftModel::Auction, 3, 2, &[MPO]);
         // 10, with one kept for the other slot
         assert_eq!(d.highest_bid(1), 9);
-        assert!(d.choose(1, 1, MPO, 10).is_err());
-        d.choose(1, 1, MPO, 3).unwrap();
+        assert!(d.choose(1, 1, 0, MPO, 10).is_err());
+        d.choose(1, 1, 0, MPO, 3).unwrap();
         assert_eq!(d.on_clock(), None);
         assert_eq!(d.coming(2), [2, 3]);
         assert!(d.bid(1, 1, 4).is_err());
@@ -582,7 +665,7 @@ mod tests {
         assert_eq!(d.money(2), 5);
         assert_eq!(d.on_clock(), Some(2));
         // Nobody can bid more than 9
-        d.choose(2, 2, MPO, 1).unwrap();
+        d.choose(2, 2, 0, MPO, 1).unwrap();
         d.bid(3, 2, 9).unwrap();
         assert!(d.lot.is_none());
         assert_eq!(d.picks[1].user, 3);
@@ -606,8 +689,96 @@ mod tests {
         assert!(!d.without(vec![1]));
         assert_eq!(d.on_clock(), Some(2));
         assert_eq!(d.coming(9), [3]);
-        d.choose(2, 1, MPO, 1).unwrap();
-        d.choose(3, 2, MPO, 1).unwrap();
+        d.choose(2, 1, 0, MPO, 1).unwrap();
+        d.choose(3, 2, 0, MPO, 1).unwrap();
         assert!(d.status == DraftStatus::Done);
+    }
+
+    fn with_sub(share: bool) -> Draft {
+        let mut settings = draft(DraftModel::Snake, 2, 1, &[MPO]).settings;
+        settings.share_players = share;
+        settings.all_rosters = true;
+        let sub = Roster {
+            tournament: 7,
+            slots: 2,
+            divisions: vec![MPO, FPO],
+        };
+        Draft::new(
+            settings,
+            vec![1, 2],
+            1,
+            vec![MPO],
+            vec![sub],
+            0,
+            &mut rand::thread_rng(),
+        )
+    }
+
+    #[test]
+    fn several_rosters() {
+        for share in [false, true] {
+            let mut d = with_sub(share);
+            assert_eq!(d.empty(1), 5);
+            // The main roster has no women
+            assert!(d.choose(1, 9, 0, FPO, 1).is_err());
+            assert!(d.choose(1, 9, 2, MPO, 1).is_err());
+            d.choose(1, 9, 0, MPO, 1).unwrap();
+            // Never twice in the same roster
+            assert!(d.choose(2, 9, 0, MPO, 1).is_err());
+            assert_eq!(d.choose(2, 9, 1, MPO, 1).is_ok(), share);
+            if share {
+                // The same participant can have him in both
+                assert!(d.choose(2, 9, 0, MPO, 1).is_err());
+                d.choose(2, 8, 0, MPO, 1).unwrap();
+                assert!(d.choose(1, 9, 1, MPO, 1).is_err());
+                d.choose(1, 8, 1, MPO, 1).unwrap();
+                assert_eq!((d.picks[3].roster, d.picks[3].slot), (1, 1));
+            }
+            // Fills everything by itself
+            let pool: Vec<_> = (20..40)
+                .map(|p| (p, if p % 2 == 0 { MPO } else { FPO }))
+                .collect();
+            while d.status == DraftStatus::Running {
+                d.time_up(&[21, 22], &pool).unwrap();
+            }
+            assert!(d.status == DraftStatus::Done);
+            assert_eq!(d.picks.len(), 10);
+            for (i, p) in d.picks.iter().enumerate() {
+                assert!(d.picks[..i]
+                    .iter()
+                    .all(|o| o.player != p.player || (share && o.roster != p.roster)));
+            }
+        }
+    }
+
+    #[test]
+    fn bids_are_for_one_roster() {
+        let mut d = with_sub(true);
+        d.settings.model = DraftModel::Auction;
+        d.settings.budget = 20;
+        d.choose(1, 9, 0, MPO, 1).unwrap();
+        d.time_up(&[], &[]).unwrap();
+        d.choose(2, 9, 1, MPO, 1).unwrap();
+        d.bid(1, 9, 2).unwrap();
+        d.time_up(&[], &[]).unwrap();
+        assert_eq!((d.picks[1].user, d.picks[1].roster), (1, 1));
+        // 1 has no room in the main roster, so nobody can bid
+        d.choose(2, 7, 0, MPO, 1).unwrap();
+        assert!(d.lot.is_none());
+    }
+
+    #[test]
+    fn reads_drafts_from_before_there_were_several_rosters() {
+        let mut d = draft(DraftModel::Snake, 2, 2, &[MPO]);
+        d.choose(1, 9, 0, MPO, 1).unwrap();
+        let mut old = serde_json::to_value(&d).unwrap();
+        old.as_object_mut().unwrap().remove("subs");
+        old["picks"][0].as_object_mut().unwrap().remove("roster");
+        for new in ["all_rosters", "share_players"] {
+            old["settings"].as_object_mut().unwrap().remove(new);
+        }
+        let read: Draft = serde_json::from_value(old).unwrap();
+        assert_eq!(read.picks, d.picks);
+        assert_eq!(read.empty(1), 1);
     }
 }

@@ -181,6 +181,10 @@ impl DateRange {
         self.start.naive_local().date()
     }
 
+    pub(crate) fn end_date(&self) -> NaiveDate {
+        self.end.naive_local().date()
+    }
+
     /// This is a temporary function until we find a reliable way to
     /// Know when a competition has ended
     pub fn competition_allowed_to_end(&self) -> bool {
@@ -322,9 +326,7 @@ impl CompetitionInfo {
             .await
             .map_err(|e| {
                 error!("PDGA issue while converting to json: {:#?}", e);
-                GenericError::PdgaGaveUp(
-                    "PDGA has no such event, or gave an answer that could not be read",
-                )
+                GenericError::PdgaGaveUp("PDGA has no such event, or gave an answer that could not be read")
             })?;
         Ok(resp.data)
     }

@@ -358,10 +358,22 @@ mod tests {
     #[test]
     fn reads_events() {
         let html = [
-            row(1, "Bob&#039;s A &amp; B", "Pro-Am", "A", "Estero , Florida, United States"),
+            row(
+                1,
+                "Bob&#039;s A &amp; B",
+                "Pro-Am",
+                "A",
+                "Estero , Florida, United States",
+            ),
             row(2, "Juniors", "Am", "M", "Konopiště, Czech Republic"),
             row(3, "DGPT - Ale Open", "Pro", "ES", "Nol, Sweden"),
-            row(4, "DGPT/JomezPro - Blue Ridge", "Pro", "A", "Marion, North Carolina, United States"),
+            row(
+                4,
+                "DGPT/JomezPro - Blue Ridge",
+                "Pro",
+                "A",
+                "Marion, North Carolina, United States",
+            ),
         ]
         .concat();
         let events = parse(&html);

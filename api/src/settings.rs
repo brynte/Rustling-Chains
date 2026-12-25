@@ -16,7 +16,9 @@ pub(crate) async fn get_settings(
     fantasy_tournament_id: i32,
 ) -> Result<Json<TournamentSettings>, GenericError> {
     auth.assure_ownership()?;
-    Ok(Json(admin::tournament_settings(db.inner(), fantasy_tournament_id).await?))
+    Ok(Json(
+        admin::tournament_settings(db.inner(), fantasy_tournament_id).await?,
+    ))
 }
 
 #[openapi(tag = "Fantasy Tournament")]

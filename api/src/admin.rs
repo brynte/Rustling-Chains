@@ -83,7 +83,12 @@ pub(crate) async fn admin_delete_tournament(_admin: Admin, db: &Db, id: i32) -> 
 
 #[openapi(tag = "Admin")]
 #[post("/admin/tournament/<id>/member", data = "<member>")]
-pub(crate) async fn admin_set_member(_admin: Admin, db: &Db, id: i32, member: Json<admin::SetMember>) -> Done {
+pub(crate) async fn admin_set_member(
+    _admin: Admin,
+    db: &Db,
+    id: i32,
+    member: Json<admin::SetMember>,
+) -> Done {
     admin::set_member(db, id, member.into_inner()).await?;
     Ok("Saved")
 }

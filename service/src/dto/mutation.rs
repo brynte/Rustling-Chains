@@ -479,6 +479,23 @@ impl CompetitionInfo {
         self.make_sure_all_players_exist_in_db(db).await?;
         let mut user_scores = self.get_user_scores(db, fantasy_tournament_id).await?;
         if !user_scores.is_empty() {
+            let before: crate::live::Scores = UserCompetitionScoreInFantasyTournament::find()
+                .filter(
+                    user_competition_score_in_fantasy_tournament::Column::FantasyTournamentId
+                        .eq(fantasy_tournament_id as i32)
+                        .and(
+                            user_competition_score_in_fantasy_tournament::Column::CompetitionId
+                                .eq(self.competition_id as i32),
+                        )
+                        .and(user_competition_score_in_fantasy_tournament::Column::Manual.eq(false)),
+                )
+                .all(db)
+                .await
+                .map_err(|_| GenericError::UnknownError("Unable to read the scores before"))?
+                .into_iter()
+                .map(|s| ((s.user, s.pdga_number), s.score))
+                .collect();
+
             user_competition_score_in_fantasy_tournament::Entity::delete_many()
                 .filter(
                     user_competition_score_in_fantasy_tournament::Column::FantasyTournamentId
@@ -528,6 +545,19 @@ impl CompetitionInfo {
                     new_scores.push(score.clone());
                 }
             }
+
+            let after = new_scores
+                .iter()
+                .map(|s| ((s.user, s.pdga_num as i32), s.score))
+                .collect();
+            crate::live::save_changes(
+                db,
+                fantasy_tournament_id as i32,
+                self.competition_id as i32,
+                &before,
+                &after,
+            )
+            .await?;
 
             let scores = new_scores
                 .into_iter()

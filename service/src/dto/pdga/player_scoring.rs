@@ -177,11 +177,12 @@ impl PlayerScore {
         competition_id: u32,
         scoring: &Scoring,
     ) -> Result<Option<UserScore>, GenericError> {
-        let competition_level: CompetitionLevel = if let Some(competition) = entity::competition::Entity::find()
-            .filter(entity::competition::Column::Id.eq(competition_id as i32))
-            .one(db)
-            .await
-            .map_err(|_| GenericError::UnknownError("Unable to find competition"))?
+        let competition_level: CompetitionLevel = if let Some(competition) =
+            entity::competition::Entity::find()
+                .filter(entity::competition::Column::Id.eq(competition_id as i32))
+                .one(db)
+                .await
+                .map_err(|_| GenericError::UnknownError("Unable to find competition"))?
         {
             competition.level.into()
         } else {

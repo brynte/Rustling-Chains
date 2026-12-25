@@ -13,6 +13,8 @@ mod create_dialog;
 mod draft_page;
 mod draft_setup;
 mod event_picker;
+mod invite_dialog;
+mod live;
 mod login_form;
 mod notifications;
 mod picks;

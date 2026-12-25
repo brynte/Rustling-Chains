@@ -1,8 +1,10 @@
 //! One tournament: the trading window, standings, competitions and trades.
 
-use crate::api::{segment, Api, Load, Submit};
+use crate::api::{Api, Load, Submit};
 use crate::create_dialog::{CreateDialog, Outcome};
 use crate::event_picker::EventPicker;
+use crate::invite_dialog::InviteDialog;
+use crate::live::{self, Ticker};
 use crate::route::Route;
 use crate::settings_dialog::{self, SettingsDialog};
 use crate::status;
@@ -26,6 +28,7 @@ const TABS: [(Tab, &str); 3] = [
 
 pub struct TournamentPage {
     id: i32,
+    live: Ticker,
     tournament: Load<Tournament>,
     participants: Load<Vec<Participant>>,
     competitions: Load<Vec<Competition>>,
@@ -34,7 +37,7 @@ pub struct TournamentPage {
     /// Also of the other parts of the tournament.
     all: Load<Vec<TournamentStatus>>,
     tab: Tab,
-    invite: Option<(String, Submit)>,
+    invite: Option<InviteDialog>,
     add: Option<(EventPicker, Submit)>,
     parts: Load<Parts>,
     new_sub: Option<CreateDialog>,
@@ -60,6 +63,7 @@ impl TournamentPage {
         let api = cx.api;
         Self {
             id,
+            live: Ticker::new(api, id),
             tournament: Load::new(api.get(&format!("/fantasy-tournament/{id}"))),
             participants: Load::new(api.get(&format!("/fantasy-tournament/{id}/users"))),
             competitions: Load::new(api.get(&format!("/fantasy-tournament/{id}/competitions"))),
@@ -77,6 +81,10 @@ impl TournamentPage {
     }
 
     pub fn show(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        if self.live.poll(ui.ctx(), cx.api) {
+            self.participants
+                .update(cx.api.get(&format!("/fantasy-tournament/{}/users", self.id)));
+        }
         self.tournament.poll(cx.api);
         self.competitions.poll(cx.api);
         self.trades.poll(cx.api);
@@ -108,7 +116,7 @@ impl TournamentPage {
             });
             if owner {
                 if !sub && ui.add(widgets::primary_button("Invite player")).clicked() {
-                    self.invite = Some(Default::default());
+                    self.invite = Some(InviteDialog::new(cx.api, self.id));
                 }
                 if ui.button("Add competition").clicked() {
                     self.add = Some(Default::default());
@@ -134,8 +142,8 @@ impl TournamentPage {
             }
         });
         if let Some(status) = self.status.ok().filter(|s| s.member) {
-            if status::draft(ui, status, None) {
-                *cx.go = Some(Route::Draft(self.id));
+            if let Some(id) = status::draft(ui, status, None) {
+                *cx.go = Some(Route::Draft(id));
             }
             if status::warning(ui, status, None, true) {
                 *cx.go = Some(Route::Picks {
@@ -145,6 +153,14 @@ impl TournamentPage {
             }
             if status::panel(ui, status) {
                 self.status.reload(cx.api.get(&status_path(self.id)));
+            }
+        }
+        if let Some(live) = self.live.any() {
+            if let Some(competition) = live::panel(ui, live) {
+                *cx.go = Some(Route::Scores {
+                    tournament: self.id,
+                    competition,
+                });
             }
         }
         ui.add_space(4.0);
@@ -196,12 +212,26 @@ impl TournamentPage {
                     };
                     let title = format!("{place}. {}", p.user.username);
                     let score = RichText::new(p.score.to_string()).size(18.0).color(theme::ACCENT);
-                    if widgets::row(ui, &title, you, Some(score)).clicked() {
+                    let change = self
+                        .live
+                        .any()
+                        .and_then(|l| live::change(l, |c| c.user_id == p.user.id));
+                    if widgets::row_with(ui, &title, you, Some(score), change).clicked() {
                         *cx.go = Some(Route::Picks {
                             tournament: id,
                             user: p.user.id,
                         });
                     }
+                }
+                if let Some(live) = self.live.any() {
+                    let names: Vec<_> = self
+                        .participants
+                        .ok()
+                        .into_iter()
+                        .flatten()
+                        .map(|p| &p.user)
+                        .collect();
+                    live::latest(ui, live, None, &names);
                 }
             }),
             Tab::Competitions => widgets::loaded(ui, &self.competitions, |ui, list| {
@@ -209,13 +239,16 @@ impl TournamentPage {
                     widgets::muted(ui, "No competitions yet.");
                 }
                 for c in list {
-                    let mut under = format!("{} · {}", c.start_date, c.level.label());
+                    let mut under = format!("{} · {}", c.dates(), c.level.label());
                     let waiting = is_placeholder(c.competition_id);
                     let connecting = cx.background.of(id).any(|w| w.replaces == Some(c.competition_id));
                     if connecting {
                         under += " · Being connected…";
                     } else if waiting {
                         under += " · Placeholder";
+                    }
+                    if self.live.on(c.competition_id).is_some() {
+                        under += " · Live";
                     }
                     let clicked = widgets::row(ui, &c.name, &under, None).clicked();
                     if clicked && connecting {
@@ -316,36 +349,7 @@ impl TournamentPage {
     }
 
     fn invite_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
-        let Some((name, submit)) = &mut self.invite else {
-            return;
-        };
-        if submit.poll(cx.api) {
-            cx.toasts.add(ctx, format!("{} is invited", name.trim()));
-            self.invite = None;
-            return;
-        }
-        let ((send, cancel), close) = widgets::dialog(ctx, "Invite player", |ui| {
-            ui.label("Username");
-            let field = ui.add(widgets::field(name).desired_width(f32::INFINITY));
-            if name.is_empty() && ui.memory(|m| m.focused().is_none()) {
-                field.request_focus();
-            }
-            if let Some(e) = &submit.error {
-                widgets::error(ui, e);
-            }
-            let ready = !name.trim().is_empty();
-            let (ok, cancel) = widgets::dialog_buttons(ui, "Invite", ready, submit.busy());
-            (
-                ok || (ready && !submit.busy() && widgets::entered(ui, &field)),
-                cancel,
-            )
-        });
-        if send {
-            submit.start(cx.api.post(
-                &format!("/fantasy-tournament/{}/invite/{}", self.id, segment(name.trim())),
-                None::<&()>,
-            ));
-        } else if (cancel || close) && !submit.busy() {
+        if self.invite.as_mut().is_some_and(|d| d.show(ctx, cx)) {
             self.invite = None;
         }
     }

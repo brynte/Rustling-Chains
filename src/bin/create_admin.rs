@@ -13,13 +13,20 @@ async fn main() {
     dotenvy::dotenv().ok();
     let name = std::env::args().nth(1).expect("usage: create_admin <username>");
     let mut password = String::new();
-    std::io::stdin().read_to_string(&mut password).expect("password on stdin");
+    std::io::stdin()
+        .read_to_string(&mut password)
+        .expect("password on stdin");
     let password = password.trim_end_matches('\n');
-    assert!(password.len() >= 12, "the password must be at least 12 characters");
+    assert!(
+        password.len() >= 12,
+        "the password must be at least 12 characters"
+    );
     let hashed_password = bcrypt::hash(password, bcrypt::DEFAULT_COST).expect("hashing should work");
 
     let db = api::get_db().await;
-    migration::Migrator::up(&db, None).await.expect("database migration failed");
+    migration::Migrator::up(&db, None)
+        .await
+        .expect("database migration failed");
     let txn = db.begin().await.expect("begin");
 
     user::Entity::insert(user::ActiveModel {

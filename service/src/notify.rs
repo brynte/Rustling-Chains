@@ -214,7 +214,11 @@ fn slots(missing: &[Missing]) -> String {
 
 fn open_body(next: Option<&NextCompetition>, missing: &[Missing]) -> String {
     let mut body = match next {
-        Some(n) => format!("You can change your picks until {} starts on {}.", n.name, date(n)),
+        Some(n) => format!(
+            "You can change your picks until {} starts on {}.",
+            n.name,
+            date(n)
+        ),
         None => "You can change your picks until the next competition starts.".to_owned(),
     };
     if !missing.is_empty() {
@@ -310,7 +314,10 @@ fn mail_text(name: &str, news: &[notification::Model]) -> (String, String) {
             n.title,
             n.body,
             n.fantasy_tournament_id,
-            if ["draft:", "turn:", "outbid:"].iter().any(|k| n.key.starts_with(k)) {
+            if ["draft:", "turn:", "outbid:"]
+                .iter()
+                .any(|k| n.key.starts_with(k))
+            {
                 "draft".to_owned()
             } else {
                 format!("user/{}/picks", n.user_id)

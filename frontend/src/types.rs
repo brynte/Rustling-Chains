@@ -1,6 +1,6 @@
 //! What the server sends and takes (see `service/src/dto`).
 
-use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -221,6 +221,35 @@ pub struct Competition {
     pub competition_id: i32,
     pub level: Level,
     pub start_date: NaiveDate,
+    /// The last day, when it is known.
+    pub end_date: Option<NaiveDate>,
+}
+
+impl Competition {
+    pub fn dates(&self) -> String {
+        days(self.start_date, self.end_date)
+    }
+
+    /// Its page at PDGA, which a placeholder does not have.
+    pub fn page(&self) -> Option<String> {
+        (!is_placeholder(self.competition_id))
+            .then(|| format!("https://www.pdga.com/tour/event/{}", self.competition_id))
+    }
+}
+
+/// "9–11 April 2027", with only what is the same said once.
+fn days(start: NaiveDate, end: Option<NaiveDate>) -> String {
+    let last = end.filter(|e| *e > start).unwrap_or(start);
+    let whole = last.format("%-d %B %Y");
+    if last == start {
+        whole.to_string()
+    } else if start.year() != last.year() {
+        format!("{} – {whole}", start.format("%-d %B %Y"))
+    } else if start.month() != last.month() {
+        format!("{} – {whole}", start.format("%-d %B"))
+    } else {
+        format!("{}–{whole}", start.day())
+    }
 }
 
 /// A competition that is not in PDGA's calendar yet has a negative id.
@@ -245,6 +274,7 @@ pub struct Picks {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Player {
+    pub id: i32,
     pub name: String,
 }
 
@@ -259,6 +289,48 @@ pub struct PlayerScore {
 pub struct CompetitionScores {
     pub scores: Vec<PlayerScore>,
     pub total_score: i32,
+}
+
+/// An invitation that was sent by e-mail.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Invitation {
+    pub id: i32,
+    pub email: String,
+    pub sent: DateTime<FixedOffset>,
+}
+
+/// The competitions that are on, and what has changed in the scores.
+#[derive(Clone, Debug, Default, Deserialize)]
+pub struct Live {
+    pub competitions: Vec<LiveCompetition>,
+    pub recent_minutes: i64,
+    pub recent: Vec<RecentChange>,
+    /// Newest first.
+    pub latest: Vec<LatestChange>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct LiveCompetition {
+    pub id: i32,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct RecentChange {
+    pub competition_id: i32,
+    pub user_id: i32,
+    pub pdga_number: i32,
+    pub change: i32,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct LatestChange {
+    pub at: DateTime<FixedOffset>,
+    pub competition_id: i32,
+    pub user_id: i32,
+    pub player: String,
+    pub before: i32,
+    pub after: i32,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -294,6 +366,8 @@ pub struct Missing {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct DraftNow {
+    /// Where the draft is: a sub-tournament can be in its main tournament's.
+    pub tournament_id: i32,
     pub paused: bool,
     pub my_turn: bool,
 }
@@ -378,6 +452,27 @@ pub struct DraftSettings {
     pub seconds: Option<i64>,
     pub bid_seconds: i64,
     pub budget: i32,
+    /// Also fill the rosters of the sub-tournaments.
+    pub all_rosters: bool,
+    /// Then a player can be picked once for each of them.
+    pub share_players: bool,
+}
+
+/// One of the tournaments that a draft can fill the rosters of.
+#[derive(Clone, Debug, Deserialize)]
+pub struct Roster {
+    pub name: String,
+    pub slots: i32,
+    pub divisions: Vec<Division>,
+    /// Those that exist now.
+    pub picks: u64,
+}
+
+impl Roster {
+    /// How many players each participant gets.
+    pub fn size(&self) -> i32 {
+        self.slots * self.divisions.len() as i32
+    }
 }
 
 #[derive(Serialize)]
@@ -410,6 +505,8 @@ pub struct Drafted {
     pub pdga_number: i32,
     pub player: String,
     pub division: Division,
+    /// Its place in the draft's list.
+    pub roster: usize,
     pub price: Option<i32>,
 }
 
@@ -419,6 +516,7 @@ pub struct Lot {
     pub pdga_number: i32,
     pub player: String,
     pub division: Division,
+    pub roster: usize,
     pub bid: i32,
     pub bidder: i32,
     pub can_bid: bool,
@@ -428,7 +526,8 @@ pub struct Lot {
 pub struct Draft {
     pub status: DraftStatus,
     pub settings: DraftSettings,
-    pub slots: i32,
+    /// The tournament itself first, and then its sub-tournaments if they are in it.
+    pub rosters: Vec<Roster>,
     /// In the order of the first round.
     pub teams: Vec<Team>,
     pub picks: Vec<Drafted>,
@@ -450,22 +549,46 @@ impl Draft {
             .map_or("?", |t| &t.name)
     }
 
-    /// Empty slots in a division.
-    pub fn free(&self, user: i32, division: Division) -> i32 {
+    /// Empty slots in a division of a roster.
+    fn free(&self, user: i32, roster: usize, division: Division) -> i32 {
+        let Some(r) = self
+            .rosters
+            .get(roster)
+            .filter(|r| r.divisions.contains(&division))
+        else {
+            return 0;
+        };
         let has = self
             .picks
             .iter()
-            .filter(|p| p.user_id == user && p.division == division)
+            .filter(|p| p.user_id == user && p.roster == roster && p.division == division)
             .count();
-        self.slots - has as i32
+        r.slots - has as i32
     }
 
-    pub fn taken(&self) -> std::collections::HashSet<i32> {
-        self.picks
-            .iter()
-            .map(|p| p.pdga_number)
-            .chain(self.lot.iter().map(|l| l.pdga_number))
+    fn is_taken(&self, player: i32, roster: usize) -> bool {
+        let same = |p: i32, r: usize| p == player && (r == roster || !self.settings.share_players);
+        self.picks.iter().any(|p| same(p.pdga_number, p.roster))
+            || self.lot.iter().any(|l| same(l.pdga_number, l.roster))
+    }
+
+    /// Whether anyone can still get the player.
+    pub fn is_gone(&self, player: i32, division: Division) -> bool {
+        !(0..self.rosters.len())
+            .any(|r| self.rosters[r].divisions.contains(&division) && !self.is_taken(player, r))
+    }
+
+    /// The rosters that the user can pick the player to.
+    pub fn open_rosters(&self, user: i32, player: i32, division: Division) -> Vec<usize> {
+        (0..self.rosters.len())
+            .filter(|r| self.free(user, *r, division) > 0 && !self.is_taken(player, *r))
             .collect()
+    }
+
+    /// Named only when there are several.
+    pub fn roster_name(&self, roster: usize) -> Option<&str> {
+        let r = self.rosters.get(roster).filter(|_| self.rosters.len() > 1)?;
+        Some(&r.name)
     }
 }
 
@@ -473,9 +596,10 @@ impl Draft {
 pub struct DraftPageData {
     /// The latest one, which may be over.
     pub draft: Option<Draft>,
-    pub slots: i32,
-    pub divisions: Vec<Division>,
-    pub picks: u64,
+    /// The main tournament, when its draft is filling this roster too.
+    pub going_on_in: Option<i32>,
+    /// As they are now: the tournament itself, and then its sub-tournaments.
+    pub rosters: Vec<Roster>,
     pub wishes: Vec<i32>,
 }
 
@@ -658,6 +782,24 @@ pub struct AdminScore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dates_of_competitions() {
+        let day = |d: &str| d.parse::<NaiveDate>().unwrap();
+        for (start, end, expected) in [
+            ("2027-04-09", Some("2027-04-11"), "9–11 April 2027"),
+            ("2027-04-30", Some("2027-05-02"), "30 April – 2 May 2027"),
+            (
+                "2026-12-31",
+                Some("2027-01-02"),
+                "31 December 2026 – 2 January 2027",
+            ),
+            ("2027-01-03", Some("2027-01-03"), "3 January 2027"),
+            ("2027-01-03", None, "3 January 2027"),
+        ] {
+            assert_eq!(days(day(start), end.map(day)), expected);
+        }
+    }
 
     #[test]
     fn reads_what_the_server_sends() {

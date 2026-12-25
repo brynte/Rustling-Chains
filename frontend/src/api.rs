@@ -121,6 +121,8 @@ pub fn segment(s: &str) -> String {
 pub struct Load<T: Send + 'static> {
     pending: Option<Pending<T>>,
     value: Option<Result<T, String>>,
+    /// Keep the value if fetching it again fails.
+    keep: bool,
 }
 
 impl<T: Send + 'static> Load<T> {
@@ -128,11 +130,19 @@ impl<T: Send + 'static> Load<T> {
         Self {
             pending: Some(pending),
             value: None,
+            keep: false,
         }
     }
 
     pub fn reload(&mut self, pending: Pending<T>) {
         self.pending = Some(pending);
+        self.keep = false;
+    }
+
+    /// Fetches again without being asked to, so a failure is not shown.
+    pub fn update(&mut self, pending: Pending<T>) {
+        self.pending = Some(pending);
+        self.keep = true;
     }
 
     /// True once, when an answer has just arrived.
@@ -144,6 +154,9 @@ impl<T: Send + 'static> Load<T> {
             Ok(value) => {
                 if let Err(e) = &value {
                     api.note_error(e);
+                    if self.keep && self.ok().is_some() {
+                        return false;
+                    }
                 }
                 self.value = Some(value);
                 true

@@ -68,6 +68,10 @@ impl CreateTournament {
 }
 
 impl CompetitionInfo {
+    pub(crate) fn end_date(&self) -> chrono::NaiveDate {
+        self.date_range.end_date()
+    }
+
     pub(crate) async fn active_model(
         &self,
         db: &impl ConnectionTrait,
@@ -97,6 +101,7 @@ impl CompetitionInfo {
                 level: Set(level),
                 ended_at: Set(self.status_to_finished()),
                 start_date: Set(self.date_range.start_date()),
+                end_date: Set(Some(self.end_date())),
             }))
         } else {
             Err(GenericError::UnknownError(

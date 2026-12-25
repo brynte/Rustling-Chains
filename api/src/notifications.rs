@@ -15,9 +15,7 @@ type Db = State<DatabaseConnection>;
 #[openapi(tag = "User")]
 #[get("/me/status")]
 pub(crate) async fn my_status(user: UserAuthentication, db: &Db) -> Answer<Vec<TournamentStatus>> {
-    Ok(Json(
-        status::of_user(db.inner(), user.to_user_model()?.id).await?,
-    ))
+    Ok(Json(status::of_user(db.inner(), user.to_user_model()?.id).await?))
 }
 
 #[openapi(tag = "User")]

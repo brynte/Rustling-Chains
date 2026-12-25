@@ -2,7 +2,7 @@
 
 use crate::api::Submit;
 use crate::types::{
-    Division, DraftModel, DraftPageData, DraftSettings, OrderBy, Participant, PoolPlayer, StartDraft,
+    Division, DraftModel, DraftPageData, DraftSettings, OrderBy, Participant, PoolPlayer, Roster, StartDraft,
 };
 use crate::widgets::{self, Cx};
 use egui::Ui;
@@ -46,6 +46,8 @@ impl Default for Setup {
                 seconds: Some(90),
                 bid_seconds: 15,
                 budget: 200,
+                all_rosters: false,
+                share_players: false,
             },
             remove_picks: false,
             event: String::new(),
@@ -77,6 +79,45 @@ impl Setup {
         busy: bool,
     ) -> Option<StartDraft> {
         let s = &mut self.settings;
+        if page.rosters.len() > 1 {
+            widgets::section(ui, "Rosters");
+            ui.radio_value(&mut s.all_rosters, true, "All rosters in the same draft");
+            ui.indent("all_rosters", |ui| {
+                let names: Vec<&str> = page.rosters.iter().map(|r| r.name.as_str()).collect();
+                widgets::muted(
+                    ui,
+                    &format!("With every pick you choose the roster: {}.", names.join(", ")),
+                );
+            });
+            ui.radio_value(
+                &mut s.all_rosters,
+                false,
+                format!("Only {}", page.rosters[0].name),
+            );
+            ui.indent("one_roster", |ui| {
+                widgets::muted(ui, "Each sub-tournament can have a draft of its own.");
+            });
+            if s.all_rosters {
+                widgets::section(ui, "The same player in several rosters");
+                ui.radio_value(
+                    &mut s.share_players,
+                    false,
+                    "No, a player can only be picked once",
+                );
+                ui.radio_value(&mut s.share_players, true, "Yes, once for each roster");
+                ui.indent("share", |ui| {
+                    widgets::muted(ui, "By the same participant or by different ones.");
+                });
+            }
+        } else {
+            s.all_rosters = false;
+        }
+        s.share_players &= s.all_rosters;
+        let rosters = if s.all_rosters {
+            &page.rosters[..]
+        } else {
+            &page.rosters[..1]
+        };
         widgets::section(ui, "Draft model");
         for model in DraftModel::ALL {
             ui.radio_value(&mut s.model, model, model.label());
@@ -126,7 +167,7 @@ impl Setup {
                     }
                 });
             widgets::section(ui, "Budget for each participant");
-            let least = page.slots * page.divisions.len() as i32;
+            let least: i32 = rosters.iter().map(Roster::size).sum();
             ui.add(egui::DragValue::new(&mut s.budget).range(least..=1_000_000));
             widgets::muted(
                 ui,
@@ -172,23 +213,43 @@ impl Setup {
         }
 
         widgets::section(ui, "Before you start");
-        let divisions: Vec<&str> = page.divisions.iter().map(|d| d.label()).collect();
-        let each = if divisions.len() > 1 { " each" } else { "" };
-        let s_ = if page.slots == 1 { "" } else { "s" };
         ui.label(format!(
-            "{} participants pick {} player{s_}{each} in {}. The number is changed under Settings in the \
-             tournament.",
-            participants.len(),
-            page.slots,
-            divisions.join(" and ")
+            "{} participants take part. The number of picks is changed under Settings in each tournament.",
+            participants.len()
         ));
+        for r in rosters {
+            let divisions: Vec<&str> = r.divisions.iter().map(|d| d.label()).collect();
+            let each = if divisions.len() > 1 { " each" } else { "" };
+            let s_ = if r.slots == 1 { "" } else { "s" };
+            widgets::muted(
+                ui,
+                &format!(
+                    "{}: {} player{s_}{each} in {}",
+                    r.name,
+                    r.slots,
+                    divisions.join(" and ")
+                ),
+            );
+        }
         if participants.len() < 2 {
             widgets::error(ui, "A draft needs at least two participants.");
         }
         let mut enough = pool.is_some();
-        for &division in &page.divisions {
+        for division in Division::ALL {
+            let slots = rosters
+                .iter()
+                .filter(|r| r.divisions.contains(&division))
+                .map(|r| r.slots as usize);
+            let each = if self.settings.share_players {
+                slots.max().unwrap_or(0)
+            } else {
+                slots.sum()
+            };
+            if each == 0 {
+                continue;
+            }
             let there_are = count(pool, division);
-            let needed = participants.len() * page.slots as usize;
+            let needed = participants.len() * each;
             let text = format!("{}: {there_are} players to choose from", division.label());
             if there_are < needed && pool.is_some() {
                 enough = false;
@@ -219,15 +280,16 @@ impl Setup {
         if let Some(e) = &self.add.error {
             widgets::error(ui, e);
         }
-        if page.picks > 0 {
+        let picks: u64 = rosters.iter().map(|r| r.picks).sum();
+        if picks > 0 {
             ui.checkbox(
                 &mut self.remove_picks,
-                format!("Remove the {} picks that exist now", page.picks),
+                format!("Remove the {picks} picks that exist now"),
             );
             widgets::muted(ui, "Everyone starts with an empty roster. This cannot be undone.");
         }
         ui.add_space(6.0);
-        let ready = !busy && enough && participants.len() >= 2 && (page.picks == 0 || self.remove_picks);
+        let ready = !busy && enough && participants.len() >= 2 && (picks == 0 || self.remove_picks);
         let start = ui.add_enabled(ready, widgets::primary_button("Start the draft"));
         if busy {
             ui.spinner();

@@ -218,7 +218,14 @@ pub(crate) fn unique_or(e: DbErr, taken: &'static str) -> GenericError {
 
 fn unique_user(e: DbErr) -> GenericError {
     let email = e.to_string().contains("user_email_lower_unique");
-    unique_or(e, if email { EMAIL_TAKEN } else { "Username already taken" })
+    unique_or(
+        e,
+        if email {
+            EMAIL_TAKEN
+        } else {
+            "Username already taken"
+        },
+    )
 }
 
 pub(crate) async fn begin(db: &DatabaseConnection) -> Result<DatabaseTransaction> {
@@ -482,9 +489,7 @@ pub async fn update_user(db: &DatabaseConnection, me: i32, id: i32, new: UserSet
     user.email = Set(email);
     user.name = Set(checked_name(&new.username)?);
     user.admin = Set(new.admin);
-    user.update(db)
-        .await
-        .map_err(|e| unique_user(e))?;
+    user.update(db).await.map_err(|e| unique_user(e))?;
     Ok(())
 }
 
@@ -663,10 +668,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     tournament.owner = Set(new.owner_id);
     tournament.max_picks_per_user = Set(new.max_picks_per_user);
     tournament.bench_size = Set(new.bench_size);
-    tournament
-        .update(&txn)
-        .await
-        .map_err(db_error)?;
+    tournament.update(&txn).await.map_err(db_error)?;
 
     fantasy_tournament_division::Entity::delete_many()
         .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(id))
@@ -716,6 +718,7 @@ pub async fn delete_tournament(db: &DatabaseConnection, id: i32) -> Result<()> {
 }
 
 pub(crate) async fn delete_with_parts(txn: &DatabaseTransaction, id: i32) -> Result<()> {
+    crate::draft::require_not_in_main(txn, id).await?;
     for sub in parts::subs_of(txn, id).await? {
         delete_one_tournament(txn, sub.id).await?;
     }
@@ -918,6 +921,13 @@ pub async fn update_competition(db: &DatabaseConnection, id: i32, new: Competiti
     competition.level = Set(new.level.into());
     competition.status = Set(new.status.into());
     competition.start_date = Set(new.start_date);
+    if competition
+        .end_date
+        .as_ref()
+        .is_some_and(|end| end < new.start_date)
+    {
+        competition.end_date = Set(None);
+    }
     // The trading windows are counted from the end, so only a finished competition has one
     competition.ended_at = Set(match new.status {
         CompetitionStatus::Finished => new.ended_at.or_else(|| Some(Utc::now().fixed_offset())),
@@ -927,7 +937,11 @@ pub async fn update_competition(db: &DatabaseConnection, id: i32, new: Competiti
     Ok(())
 }
 
-pub(crate) async fn require_competition(db: &impl ConnectionTrait, tournament_id: i32, id: i32) -> Result<()> {
+pub(crate) async fn require_competition(
+    db: &impl ConnectionTrait,
+    tournament_id: i32,
+    id: i32,
+) -> Result<()> {
     competition_in_fantasy_tournament::Entity::find()
         .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
         .filter(competition_in_fantasy_tournament::Column::CompetitionId.eq(id))

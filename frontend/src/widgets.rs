@@ -89,6 +89,17 @@ pub fn primary_button(text: &str) -> egui::Button<'static> {
 /// A full-width card that can be clicked: a title, a line under it, and
 /// something to the right.
 pub fn row(ui: &mut Ui, title: &str, subtitle: &str, right: Option<RichText>) -> egui::Response {
+    row_with(ui, title, subtitle, right, None)
+}
+
+/// As `row`, with something more to the left of what is to the right.
+pub fn row_with(
+    ui: &mut Ui,
+    title: &str,
+    subtitle: &str,
+    right: Option<RichText>,
+    more: Option<RichText>,
+) -> egui::Response {
     let frame = egui::Frame::new()
         .fill(theme::CARD)
         .corner_radius(8)
@@ -104,6 +115,9 @@ pub fn row(ui: &mut Ui, title: &str, subtitle: &str, right: Option<RichText>) ->
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if let Some(right) = right {
                     ui.label(right);
+                }
+                if let Some(more) = more {
+                    ui.label(more);
                 }
                 ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;

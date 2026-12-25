@@ -99,8 +99,23 @@ pub async fn change_password(
 }
 
 /// Only the hash is stored, so that the database alone does not open accounts.
-fn token_hash(token: &str) -> String {
+pub(crate) fn token_hash(token: &str) -> String {
     format!("{:x}", Sha256::digest(token.as_bytes()))
+}
+
+pub(crate) fn new_token() -> String {
+    rand::thread_rng()
+        .sample_iter(&Alphanumeric)
+        .take(40)
+        .map(char::from)
+        .collect()
+}
+
+/// For links in mails. Never built from the request's own Host header, which
+/// the sender chooses.
+pub(crate) fn site() -> String {
+    let site = env("PUBLIC_URL").unwrap_or_else(|| "https://rustlingchains.levandevideo.se".into());
+    site.trim_end_matches('/').to_owned()
 }
 
 /// Mails a link to the account with this username or address. The answer is the
@@ -156,11 +171,7 @@ async fn send_links(db: &DatabaseConnection, mailer: &Mailer, login: &str) -> Re
         if recent.is_some() {
             continue;
         }
-        let token: String = rand::thread_rng()
-            .sample_iter(&Alphanumeric)
-            .take(40)
-            .map(char::from)
-            .collect();
+        let token = new_token();
         password_reset::ActiveModel {
             token_hash: Set(token_hash(&token)),
             user_id: Set(user.id),
@@ -169,15 +180,13 @@ async fn send_links(db: &DatabaseConnection, mailer: &Mailer, login: &str) -> Re
         .insert(db)
         .await
         .map_err(db_error)?;
-        // Never built from the request's own Host header, which the sender chooses
-        let site = env("PUBLIC_URL").unwrap_or_else(|| "https://rustlingchains.levandevideo.se".into());
         let text = format!(
             "Hi {}!\n\nSomeone, hopefully you, asked for a new password on Rustling Chains. \
              Choose one here:\n\n{}/#/reset/{token}\n\n\
              The link works for one hour and only once. If you did not ask for this, \
              ignore this mail: your password has not changed.\n",
             user.name,
-            site.trim_end_matches('/'),
+            site(),
         );
         if let Err(e) = mailer.send(&email, "New password on Rustling Chains", text).await {
             error!("Unable to mail a password reset: {e}");
@@ -227,7 +236,16 @@ mod tests {
     fn addresses() {
         assert_eq!(checked_email(" a@b.se ").unwrap(), "a@b.se");
         assert!(checked_email("björn@exempel.se").is_ok());
-        for bad in ["", "a", "a@b", "a@.se", "a@b.", "a b@c.se", "a@b.se, c@d.se", "a@b.se\nBcc: c@d.se"] {
+        for bad in [
+            "",
+            "a",
+            "a@b",
+            "a@.se",
+            "a@b.",
+            "a b@c.se",
+            "a@b.se, c@d.se",
+            "a@b.se\nBcc: c@d.se",
+        ] {
             assert!(checked_email(bad).is_err(), "{bad}");
         }
     }

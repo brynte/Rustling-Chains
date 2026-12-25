@@ -18,18 +18,12 @@ type Db = State<DatabaseConnection>;
 #[openapi(tag = "Draft")]
 #[get("/fantasy-tournament/<id>/draft")]
 pub(crate) async fn get_draft(user: UserAuthentication, db: &Db, id: i32) -> Answer<DraftPage> {
-    Ok(Json(
-        draft::show(db.inner(), id, user.to_user_model()?.id).await?,
-    ))
+    Ok(Json(draft::show(db.inner(), id, user.to_user_model()?.id).await?))
 }
 
 #[openapi(tag = "Draft")]
 #[get("/fantasy-tournament/<id>/draft/players")]
-pub(crate) async fn get_draft_players(
-    user: UserAuthentication,
-    db: &Db,
-    id: i32,
-) -> Answer<Vec<PoolPlayer>> {
+pub(crate) async fn get_draft_players(user: UserAuthentication, db: &Db, id: i32) -> Answer<Vec<PoolPlayer>> {
     user.to_user_model()?;
     Ok(Json(draft::players(db.inner(), id).await?))
 }
@@ -64,6 +58,9 @@ pub(crate) async fn start_draft(
 #[derive(Deserialize, JsonSchema)]
 pub struct Choice {
     pdga_number: i32,
+    /// Which of the draft's rosters, when it fills several
+    #[serde(default)]
+    roster: usize,
     /// The first bid in an auction
     bid: Option<i32>,
 }
@@ -75,6 +72,7 @@ pub(crate) async fn draft_pick(user: UserAuthentication, db: &Db, id: i32, choic
     let action = Action::Choose {
         user: user.to_user_model()?.id,
         player: choice.pdga_number,
+        roster: choice.roster,
         bid: choice.bid.unwrap_or(1),
     };
     draft::act(db, id, action).await?;

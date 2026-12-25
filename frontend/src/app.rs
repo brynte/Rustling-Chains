@@ -3,14 +3,14 @@
 use crate::account::{AccountPage, EmailForm};
 use crate::admin::AdminPage;
 use crate::admin_tournament::AdminTournamentPage;
-use crate::api::{Api, Load, Submit};
+use crate::api::{segment, Api, Load, Submit};
 use crate::background::Background;
 use crate::draft_page::DraftPage;
 use crate::login_form::{self, Mode, Sent};
 use crate::notifications::{NotificationsPage, INBOX};
 use crate::picks::PicksPage;
 use crate::points_page::PointsPage;
-use crate::route::{reset_token, Route};
+use crate::route::{invite_token, reset_token, Route};
 use crate::scores::ScoresPage;
 use crate::theme;
 use crate::tournament::TournamentPage;
@@ -51,6 +51,9 @@ pub struct App {
     /// Shown to accounts without an e-mail address, which must give one first.
     email: EmailForm,
     logout: Submit,
+    /// Using a mailed invitation, whose token is in the address until login.
+    claim: Submit,
+    invited: bool,
     route: Route,
     page: Option<Page>,
     toasts: Toasts,
@@ -76,6 +79,8 @@ impl App {
             info: "",
             email: EmailForm::default(),
             logout: Submit::default(),
+            claim: Submit::default(),
+            invited: false,
             route: Route::parse(&current_hash()),
             page: None,
             toasts: Toasts::default(),
@@ -147,6 +152,15 @@ impl App {
         let token = reset_token(&hash);
         if token.is_some() != (self.mode == Mode::Reset) {
             self.switch(if token.is_some() { Mode::Reset } else { Mode::Login });
+        }
+        if matches!(self.session, Session::LoggedOut) {
+            let invited = invite_token(&hash).is_some();
+            if invited && !self.invited {
+                self.switch(Mode::Register);
+                self.info = "You are invited to a tournament! Create an account to join, or go back and \
+                             log in if you have one.";
+            }
+            self.invited = invited;
         }
         match &self.session {
             Session::LoggedIn(me) if token.is_none() => {
@@ -298,6 +312,20 @@ impl eframe::App for App {
             set_hash(Route::Tournaments);
             ui.ctx().request_repaint();
             return;
+        }
+
+        if let Some(token) = invite_token(&current_hash()).filter(|_| !self.claim.busy()) {
+            let path = format!("/invitation/{}", segment(token));
+            self.claim.start(self.api.post(&path, None::<&()>));
+            set_hash(Route::Tournaments);
+        }
+        if self.claim.poll(&self.api) {
+            self.toasts
+                .add(ui.ctx(), "You are invited. The tournament is in the list");
+            self.page = None;
+        }
+        if let Some(e) = self.claim.error.take() {
+            self.toasts.add(ui.ctx(), e);
         }
 
         let mut go = None;

@@ -204,10 +204,11 @@ fn draft_title(draft: &DraftNow) -> &'static str {
     }
 }
 
-/// Leads to the draft while it is going on. True when the button is clicked.
-pub fn draft(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) -> bool {
-    let Some(draft) = &status.draft else { return false };
-    egui::Frame::new()
+/// Leads to the draft while it is going on. Returns where it is when the button
+/// is clicked.
+pub fn draft(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) -> Option<i32> {
+    let draft = status.draft.as_ref()?;
+    let clicked = egui::Frame::new()
         .fill(if draft.my_turn { theme::WARN } else { theme::INFO })
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
@@ -222,7 +223,8 @@ pub fn draft(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) -> bool
             );
             ui.button("Open the draft").clicked()
         })
-        .inner
+        .inner;
+    clicked.then_some(draft.tournament_id)
 }
 
 /// One line about the window, for a list.

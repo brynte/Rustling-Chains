@@ -2,10 +2,11 @@
 //! The rules are in `draft_rules`; here they are stored and the time is kept.
 
 use crate::admin::{begin, commit, db_error};
-use crate::draft_rules::{Draft, DraftSettings, DraftStatus, OrderBy};
+use crate::draft_rules::{Draft, DraftSettings, DraftStatus, OrderBy, Roster};
 use crate::dto::Division;
 use crate::error::GenericError;
 use crate::notify::{tell, News};
+use crate::parts;
 use crate::pool;
 use crate::status::{full_name, members};
 use crate::{get_competitions_in_fantasy_tournament, get_user_participants_in_tournament};
@@ -60,16 +61,19 @@ async fn divisions(db: &impl ConnectionTrait, id: i32) -> Result<Vec<Division>> 
 /// What the rest of the app shows about a draft that is going on.
 #[derive(Serialize, JsonSchema, Debug)]
 pub struct DraftNow {
+    /// Where the draft is: a sub-tournament can be in its main tournament's
+    pub tournament_id: i32,
     pub paused: bool,
     pub my_turn: bool,
 }
 
 pub(crate) async fn now(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Option<DraftNow>> {
-    let row = draft::Entity::find_by_id(id).one(db).await.map_err(db_error)?;
-    row.filter(|r| r.in_progress)
+    going_on(db, id)
+        .await?
         .map(|r| {
             let d: Draft = serde_json::from_str(&r.state).map_err(broken)?;
             Ok(DraftNow {
+                tournament_id: r.fantasy_tournament_id,
                 paused: d.status == DraftStatus::Paused,
                 my_turn: d.status == DraftStatus::Running && d.on_clock() == Some(user),
             })
@@ -77,10 +81,43 @@ pub(crate) async fn now(db: &impl ConnectionTrait, id: i32, user: i32) -> Result
         .transpose()
 }
 
+/// The draft that fills the rosters of this tournament now: its own, or that of
+/// its main tournament.
+async fn going_on(db: &impl ConnectionTrait, id: i32) -> Result<Option<draft::Model>> {
+    let running = |id| {
+        draft::Entity::find_by_id(id)
+            .filter(draft::Column::InProgress.eq(true))
+            .one(db)
+    };
+    if let Some(own) = running(id).await.map_err(db_error)? {
+        return Ok(Some(own));
+    }
+    let Some(main) = tournament(db, id).await?.parent_id else {
+        return Ok(None);
+    };
+    let Some(row) = running(main).await.map_err(db_error)? else {
+        return Ok(None);
+    };
+    let d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
+    Ok(d.subs.iter().any(|r| r.tournament == id).then_some(row))
+}
+
+/// A sub-tournament must not disappear from its main tournament's draft.
+pub(crate) async fn require_not_in_main(db: &impl ConnectionTrait, id: i32) -> Result<()> {
+    if going_on(db, id)
+        .await?
+        .is_some_and(|r| r.fantasy_tournament_id != id)
+    {
+        return Err(GenericError::Conflict(
+            "The draft of the main tournament is going on. Wait until it is over, or cancel it",
+        ));
+    }
+    Ok(())
+}
+
 /// Picks can only be made in the draft while it is going on.
 pub async fn require_none(db: &impl ConnectionTrait, id: i32) -> Result<()> {
-    let row = draft::Entity::find_by_id(id).one(db).await.map_err(db_error)?;
-    if row.is_some_and(|r| r.in_progress) {
+    if going_on(db, id).await?.is_some() {
         return Err(GenericError::Conflict("Not while the draft is going on"));
     }
     Ok(())
@@ -104,20 +141,45 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
     require_none(&txn, id).await?;
     let t = tournament(&txn, id).await?;
     let divisions = divisions(&txn, id).await?;
-    settings.check(t.max_picks_per_user * divisions.len() as i32)?;
-    let running = get_competitions_in_fantasy_tournament(&txn, id)
-        .await?
-        .iter()
-        .any(|c| c.status == CompetitionStatus::Running);
-    if running {
-        return Err(GenericError::Conflict(
-            "A competition is being played. Start the draft when it is over",
-        ));
+    let mut subs = Vec::new();
+    if settings.all_rosters {
+        for sub in parts::subs_of(&txn, id).await? {
+            require_none(&txn, sub.id).await?;
+            subs.push(Roster {
+                tournament: sub.id,
+                slots: sub.max_picks_per_user,
+                divisions: self::divisions(&txn, sub.id).await?,
+            });
+        }
+        if subs.is_empty() {
+            return Err(GenericError::BadRequest("There are no sub-tournaments"));
+        }
+    }
+    let main = Roster {
+        tournament: id,
+        slots: t.max_picks_per_user,
+        divisions: divisions.clone(),
+    };
+    let rosters: Vec<&Roster> = std::iter::once(&main).chain(&subs).collect();
+    let tournaments: Vec<i32> = rosters.iter().map(|r| r.tournament).collect();
+    settings.check(rosters.iter().map(|r| r.size()).sum())?;
+    for &tournament in &tournaments {
+        let running = get_competitions_in_fantasy_tournament(&txn, tournament)
+            .await?
+            .iter()
+            .any(|c| c.status == CompetitionStatus::Running);
+        if running {
+            return Err(GenericError::Conflict(
+                "A competition is being played. Start the draft when it is over",
+            ));
+        }
     }
 
     let mut order = get_user_participants_in_tournament(&txn, id).await?;
     if order.len() < 2 {
-        return Err(GenericError::BadRequest("A draft needs at least two participants"));
+        return Err(GenericError::BadRequest(
+            "A draft needs at least two participants",
+        ));
     }
     // Also those with equal scores are drawn
     order.shuffle(&mut rand::thread_rng());
@@ -138,16 +200,26 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
     }
 
     let pool = pool::all(&txn).await?;
-    for division in &divisions {
-        let there_are = pool.iter().filter(|p| p.division == *division).count();
-        if there_are < order.len() * t.max_picks_per_user as usize {
+    for division in [Division::MPO, Division::FPO] {
+        let there_are = pool.iter().filter(|p| p.division == division).count();
+        let slots = rosters
+            .iter()
+            .filter(|r| r.divisions.contains(&division))
+            .map(|r| r.slots as usize);
+        let each = if settings.share_players {
+            slots.max().unwrap_or(0)
+        } else {
+            slots.sum()
+        };
+        if there_are < order.len() * each {
             return Err(GenericError::Conflict(
                 "There are not enough players to pick from. Add players from an event first",
             ));
         }
     }
 
-    let picks = fantasy_pick::Entity::find().filter(fantasy_pick::Column::FantasyTournamentId.eq(id));
+    let picks = fantasy_pick::Entity::find()
+        .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments.clone()));
     if picks.count(&txn).await.map_err(db_error)? > 0 {
         if !remove_picks {
             return Err(GenericError::Conflict(
@@ -155,7 +227,7 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
             ));
         }
         fantasy_pick::Entity::delete_many()
-            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments))
             .exec(&txn)
             .await
             .map_err(db_error)?;
@@ -167,6 +239,7 @@ pub async fn start(db: &DatabaseConnection, id: i32, new: StartDraft) -> Result<
         order,
         t.max_picks_per_user,
         divisions,
+        subs,
         started,
         &mut rand::thread_rng(),
     );
@@ -264,8 +337,18 @@ async fn save(db: &impl ConnectionTrait, id: i32, d: &Draft, seconds: Option<i64
 
 pub enum Action {
     /// Pick a player, or put them up with a first bid
-    Choose { user: i32, player: i32, bid: i32 },
-    Bid { user: i32, player: i32, amount: i32 },
+    Choose {
+        user: i32,
+        player: i32,
+        /// Its place in `Draft::subs`, from 1; 0 for the tournament itself
+        roster: usize,
+        bid: i32,
+    },
+    Bid {
+        user: i32,
+        player: i32,
+        amount: i32,
+    },
     Pause,
     Resume,
     Undo,
@@ -288,12 +371,7 @@ pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()>
     let mut d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
     let t = tournament(&txn, id).await?;
     let members = members(&txn, id).await?;
-    let gone = d
-        .order
-        .iter()
-        .copied()
-        .filter(|u| !members.contains(u))
-        .collect();
+    let gone = d.order.iter().copied().filter(|u| !members.contains(u)).collect();
     let passed = d.without(gone);
 
     let now = Utc::now();
@@ -304,14 +382,19 @@ pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()>
     let outbid = d.lot.as_ref().map(|l| l.bidder);
     let mut seconds = None;
     match action {
-        Action::Choose { user, player, bid } => {
+        Action::Choose {
+            user,
+            player,
+            roster,
+            bid,
+        } => {
             let division = pool::all(&txn)
                 .await?
                 .iter()
-                .find(|p| p.pdga_number == player && d.divisions.contains(&p.division))
+                .find(|p| p.pdga_number == player && d.has_division(p.division))
                 .ok_or(GenericError::BadRequest("That player cannot be picked here"))?
                 .division;
-            d.choose(user, player, division, bid)?;
+            d.choose(user, player, roster, division, bid)?;
         }
         Action::Bid { user, player, amount } => d.bid(user, player, amount)?,
         Action::Pause => {
@@ -352,23 +435,28 @@ pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()>
         }
     }
 
+    let mut rosters = vec![t.clone()];
+    for sub in &d.subs {
+        rosters.push(tournament(&txn, sub.tournament).await?);
+    }
     for old in before.iter().filter(|p| !d.picks.contains(p)) {
         fantasy_pick::Entity::delete_many()
-            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .filter(fantasy_pick::Column::FantasyTournamentId.eq(rosters[old.roster].id))
             .filter(fantasy_pick::Column::Player.eq(old.player))
             .exec(&txn)
             .await
             .map_err(db_error)?;
     }
     for new in d.picks.iter().filter(|p| !before.contains(p)) {
+        let to = &rosters[new.roster];
         fantasy_pick::Entity::insert(fantasy_pick::ActiveModel {
             id: NotSet,
             user: Set(new.user),
             player: Set(new.player),
-            fantasy_tournament_id: Set(id),
+            fantasy_tournament_id: Set(to.id),
             pick_number: Set(new.slot),
             division: Set(new.division.into()),
-            benched: Set(new.slot > t.max_picks_per_user - t.bench_size),
+            benched: Set(new.slot > to.max_picks_per_user - to.bench_size),
         })
         .exec(&txn)
         .await
@@ -393,12 +481,14 @@ pub async fn cancel(db: &DatabaseConnection, id: i32) -> Result<()> {
         .one(&txn)
         .await
         .map_err(db_error)?;
-    if !row.is_some_and(|r| r.in_progress) {
-        return Err(GenericError::Conflict("No draft is going on"));
-    }
+    let row = row
+        .filter(|r| r.in_progress)
+        .ok_or(GenericError::Conflict("No draft is going on"))?;
+    let d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
+    let tournaments = std::iter::once(id).chain(d.subs.iter().map(|r| r.tournament));
     // There were none when it started, and none can be made beside it
     fantasy_pick::Entity::delete_many()
-        .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+        .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments))
         .exec(&txn)
         .await
         .map_err(db_error)?;
@@ -448,7 +538,9 @@ pub async fn set_wishes(db: &impl ConnectionTrait, id: i32, user: i32, players: 
         return Err(GenericError::BadRequest("That is too many players"));
     }
     if !members(db, id).await?.contains(&user) {
-        return Err(GenericError::NotPermitted("You do not take part in this tournament"));
+        return Err(GenericError::NotPermitted(
+            "You do not take part in this tournament",
+        ));
     }
     draft_wish::Entity::insert(draft_wish::ActiveModel {
         fantasy_tournament_id: Set(id),
@@ -486,7 +578,18 @@ pub struct Drafted {
     pdga_number: i32,
     player: String,
     division: Division,
+    roster: usize,
     price: Option<i32>,
+}
+
+/// One of the tournaments that a draft can fill the rosters of
+#[derive(Serialize, JsonSchema)]
+pub struct RosterView {
+    name: String,
+    slots: i32,
+    divisions: Vec<Division>,
+    /// Those that exist now
+    picks: u64,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -494,6 +597,7 @@ pub struct LotView {
     pdga_number: i32,
     player: String,
     division: Division,
+    roster: usize,
     bid: i32,
     bidder: i32,
     /// Whether the one who asks can bid more
@@ -504,8 +608,8 @@ pub struct LotView {
 pub struct DraftView {
     status: DraftStatus,
     settings: DraftSettings,
-    slots: i32,
-    divisions: Vec<Division>,
+    /// The tournament itself first
+    rosters: Vec<RosterView>,
     /// In the order of the first round
     teams: Vec<Team>,
     picks: Vec<Drafted>,
@@ -520,11 +624,10 @@ pub struct DraftView {
 pub struct DraftPage {
     /// The latest one, which may be over
     draft: Option<DraftView>,
-    /// What the tournament is set to now
-    slots: i32,
-    divisions: Vec<Division>,
-    /// Picks that would have to be removed for a new draft
-    picks: u64,
+    /// The main tournament, when its draft is filling this roster too
+    going_on_in: Option<i32>,
+    /// What the tournament is set to now, and then its sub-tournaments
+    rosters: Vec<RosterView>,
     /// The asking user's own list, best first
     wishes: Vec<i32>,
 }
@@ -536,28 +639,43 @@ pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Draft
         Some(row) => Some(view(db, row, user).await?),
         None => None,
     };
+    let mut rosters = Vec::new();
+    for t in std::iter::once(t).chain(parts::subs_of(db, id).await?) {
+        rosters.push(roster(db, &t, t.max_picks_per_user, divisions(db, t.id).await?).await?);
+    }
     Ok(DraftPage {
         draft,
-        slots: t.max_picks_per_user,
-        divisions: divisions(db, id).await?,
+        going_on_in: going_on(db, id)
+            .await?
+            .map(|r| r.fantasy_tournament_id)
+            .filter(|t| *t != id),
+        rosters,
+        wishes: wishes(db, id, user).await?,
+    })
+}
+
+async fn roster(
+    db: &impl ConnectionTrait,
+    t: &fantasy_tournament::Model,
+    slots: i32,
+    divisions: Vec<Division>,
+) -> Result<RosterView> {
+    Ok(RosterView {
+        name: t.name.clone(),
+        slots,
+        divisions,
         picks: fantasy_pick::Entity::find()
-            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .filter(fantasy_pick::Column::FantasyTournamentId.eq(t.id))
             .count(db)
             .await
             .map_err(db_error)?,
-        wishes: wishes(db, id, user).await?,
     })
 }
 
 async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<DraftView> {
     let mut d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
     let members = members(db, row.fantasy_tournament_id).await?;
-    let gone = d
-        .order
-        .iter()
-        .copied()
-        .filter(|u| !members.contains(u))
-        .collect();
+    let gone = d.order.iter().copied().filter(|u| !members.contains(u)).collect();
     d.without(gone);
     let users: HashMap<i32, String> = user::Entity::find()
         .filter(user::Column::Id.is_in(d.order.clone()))
@@ -582,16 +700,32 @@ async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<D
         .collect();
     let player = |n: i32| players.get(&n).cloned().unwrap_or_else(|| format!("#{n}"));
     let auction = d.is_auction();
+    let main = tournament(db, row.fantasy_tournament_id).await?;
+    let mut rosters = vec![roster(db, &main, d.slots, d.divisions.clone()).await?];
+    for sub in &d.subs {
+        // It may have been removed after the draft
+        let found = fantasy_tournament::Entity::find_by_id(sub.tournament)
+            .one(db)
+            .await
+            .map_err(db_error)?;
+        rosters.push(match found {
+            Some(t) => roster(db, &t, sub.slots, sub.divisions.clone()).await?,
+            None => RosterView {
+                name: "Removed sub-tournament".into(),
+                slots: sub.slots,
+                divisions: sub.divisions.clone(),
+                picks: 0,
+            },
+        });
+    }
     Ok(DraftView {
+        rosters,
         teams: d
             .order
             .iter()
             .map(|&u| Team {
                 user_id: u,
-                name: users
-                    .get(&u)
-                    .cloned()
-                    .unwrap_or_else(|| "Removed user".into()),
+                name: users.get(&u).cloned().unwrap_or_else(|| "Removed user".into()),
                 empty: d.empty(u),
                 money: auction.then(|| d.money(u)),
                 highest_bid: auction.then(|| d.highest_bid(u)),
@@ -605,6 +739,7 @@ async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<D
                 pdga_number: p.player,
                 player: player(p.player),
                 division: p.division,
+                roster: p.roster,
                 price: p.price,
             })
             .collect(),
@@ -614,6 +749,7 @@ async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<D
             pdga_number: l.player,
             player: player(l.player),
             division: l.division,
+            roster: l.roster,
             bid: l.bid,
             bidder: l.bidder,
             can_bid: d.can_outbid(me),
@@ -626,17 +762,17 @@ async fn view(db: &impl ConnectionTrait, row: draft::Model, me: i32) -> Result<D
             DraftStatus::Done => None,
         },
         status: d.status,
-        slots: d.slots,
-        divisions: d.divisions,
         settings: d.settings,
     })
 }
 
-/// Everyone in the tournament's divisions, best first.
+/// Everyone in the divisions of the tournament and its sub-tournaments, best first.
 pub async fn players(db: &impl ConnectionTrait, id: i32) -> Result<Vec<pool::PoolPlayer>> {
-    let divisions = divisions(db, id).await?;
+    let mut divisions = divisions(db, id).await?;
+    for sub in parts::subs_of(db, id).await? {
+        divisions.extend(self::divisions(db, sub.id).await?);
+    }
     let mut all = pool::all(db).await?;
     all.retain(|p| divisions.contains(&p.division));
     Ok(all)
 }
-

@@ -60,8 +60,14 @@ impl TournamentsPage {
 
         let statuses: &[TournamentStatus] = self.status.ok().map_or(&[], |s| s.as_slice());
         for s in statuses {
-            if status::draft(ui, s, Some(&full_name(statuses, s))) {
-                *cx.go = Some(Route::Draft(s.tournament_id));
+            // One that fills several rosters is told of once
+            if s.draft
+                .as_ref()
+                .is_some_and(|d| d.tournament_id == s.tournament_id)
+            {
+                if let Some(id) = status::draft(ui, s, Some(&full_name(statuses, s))) {
+                    *cx.go = Some(Route::Draft(id));
+                }
             }
             // Only where something can or must soon be done; the rest is in the list.
             let soon = s

@@ -436,15 +436,13 @@ pub(crate) async fn login(
     let generic_error_response = "Wrong username or password";
 
     match auth_result {
-        Ok(true) => {
-            match service::query::find_by_login(db.inner(), &login_data.username).await {
-                Ok(Some(user)) => {
-                    service::generate_cookie(db.inner(), user.id, cookies).await?;
-                    Ok("Successfully logged in".to_string())
-                }
-                Ok(None) | Err(_) => Err(AuthError::Invalid(generic_error_response).into()),
+        Ok(true) => match service::query::find_by_login(db.inner(), &login_data.username).await {
+            Ok(Some(user)) => {
+                service::generate_cookie(db.inner(), user.id, cookies).await?;
+                Ok("Successfully logged in".to_string())
             }
-        }
+            Ok(None) | Err(_) => Err(AuthError::Invalid(generic_error_response).into()),
+        },
         Ok(false) => Err(AuthError::WrongPassword(generic_error_response).into()),
         Err(_) => Err(AuthError::UnknownError(generic_error_response).into()),
     }

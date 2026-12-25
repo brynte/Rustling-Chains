@@ -15,6 +15,8 @@ pub struct Model {
     pub level: CompetitionLevel,
     pub ended_at: Option<DateTimeWithTimeZone>,
     pub start_date: Date,
+    /// The last day, when it is known
+    pub end_date: Option<Date>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

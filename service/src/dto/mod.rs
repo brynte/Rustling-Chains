@@ -92,6 +92,8 @@ pub struct Competition {
     pub competition_id: i32,
     pub level: CompetitionLevel,
     pub start_date: NaiveDate,
+    /// The last day, when it is known
+    pub end_date: Option<NaiveDate>,
 }
 impl Competition {
     pub async fn all_in_fantasy_tournament(
@@ -107,6 +109,7 @@ impl Competition {
                 name: c.name,
                 competition_id: c.id,
                 start_date: c.start_date,
+                end_date: c.end_date,
             })
             .collect())
     }

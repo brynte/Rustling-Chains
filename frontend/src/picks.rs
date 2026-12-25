@@ -125,8 +125,8 @@ impl PicksPage {
         ui.heading(name);
         if self.user == cx.me {
             if let Some(status) = self.status.ok().filter(|s| s.member) {
-                if status::draft(ui, status, None) {
-                    *cx.go = Some(crate::route::Route::Draft(self.tournament));
+                if let Some(id) = status::draft(ui, status, None) {
+                    *cx.go = Some(crate::route::Route::Draft(id));
                 }
                 status::warning(ui, status, None, false);
                 if status::panel(ui, status) {

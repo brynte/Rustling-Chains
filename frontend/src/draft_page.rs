@@ -3,6 +3,7 @@
 
 use crate::api::{Api, Load, Submit};
 use crate::draft_setup::Setup;
+use crate::route::Route;
 use crate::status::countdown;
 use crate::theme;
 use crate::types::{
@@ -11,7 +12,6 @@ use crate::types::{
 use crate::widgets::{self, Cx};
 use egui::{Color32, RichText, Ui};
 use serde_json::json;
-use std::collections::HashSet;
 
 /// How many players are listed; the rest are found by searching.
 const LISTED: usize = 60;
@@ -66,6 +66,8 @@ pub struct DraftPage {
     /// The player and bid that `bid` was suggested for.
     bid_for: (i32, i32),
     confirm: Option<Confirm>,
+    /// Where the player in the dialog is to go.
+    roster: usize,
 }
 
 impl DraftPage {
@@ -93,6 +95,7 @@ impl DraftPage {
             bid: 1,
             bid_for: (0, 0),
             confirm: None,
+            roster: 0,
         }
     }
 
@@ -154,6 +157,10 @@ impl DraftPage {
                 None
             }
             Some(Ok(page)) => {
+                if let Some(main) = page.going_on_in {
+                    *cx.go = Some(Route::Draft(main));
+                    return;
+                }
                 let page = page.clone();
                 match &page.draft {
                     Some(d) if !self.again => self.draft(ui, cx, d, control, now),
@@ -282,8 +289,10 @@ impl DraftPage {
                 if let Some(lot) = &d.lot {
                     ui.label(
                         white(format!(
-                            "{} · Highest bid {} by {}",
+                            "{}{} · Highest bid {} by {}",
                             lot.division.label(),
+                            d.roster_name(lot.roster)
+                                .map_or(String::new(), |r| format!(" · for {r}")),
                             lot.bid,
                             name(lot.bidder)
                         ))
@@ -458,18 +467,33 @@ impl DraftPage {
         }
     }
 
-    /// Whether the user may pick or put up someone in this division now.
-    fn may_choose(&self, cx: &Cx, d: Option<&Draft>, division: Division) -> bool {
+    /// Whether the user may pick or put up this player now.
+    fn may_choose(&self, cx: &Cx, d: Option<&Draft>, player: i32, division: Division) -> bool {
         d.is_some_and(|d| {
             d.status == DraftStatus::Running
                 && d.on_clock == Some(cx.me)
-                && d.free(cx.me, division) > 0
+                && !d.open_rosters(cx.me, player, division).is_empty()
                 && !self.submit.busy()
         })
     }
 
+    /// Those of the rosters that the draft fills, or can fill.
+    fn divisions(&self) -> Vec<Division> {
+        let Some(page) = self.page.ok() else {
+            return Vec::new();
+        };
+        let rosters = match &page.draft {
+            Some(d) if !self.again => &d.rosters,
+            _ => &page.rosters,
+        };
+        Division::ALL
+            .into_iter()
+            .filter(|d| rosters.iter().any(|r| r.divisions.contains(d)))
+            .collect()
+    }
+
     fn search_row(&mut self, ui: &mut Ui) {
-        let divisions = self.page.ok().map_or(Vec::new(), |p| p.divisions.clone());
+        let divisions = self.divisions();
         ui.horizontal_wrapped(|ui| {
             ui.add(
                 widgets::field(&mut self.search)
@@ -500,7 +524,7 @@ impl DraftPage {
             }
             Some(Ok(players)) => players,
         };
-        let taken: HashSet<i32> = d.map_or(HashSet::new(), Draft::taken);
+        let divisions = self.divisions();
         let words: Vec<String> = self
             .search
             .to_lowercase()
@@ -509,7 +533,8 @@ impl DraftPage {
             .collect();
         let hits: Vec<PoolPlayer> = players
             .iter()
-            .filter(|p| !taken.contains(&p.pdga_number))
+            .filter(|p| divisions.contains(&p.division))
+            .filter(|p| !d.is_some_and(|d| d.is_gone(p.pdga_number, p.division)))
             .filter(|p| self.division.is_none_or(|d| d == p.division))
             .filter(|p| p.matches(&words))
             .take(LISTED + 1)
@@ -529,7 +554,7 @@ impl DraftPage {
         for p in hits.iter().take(LISTED) {
             let wished = self.wishes.contains(&p.pdga_number);
             player_row(ui, p, |ui| {
-                if self.may_choose(cx, d, p.division) {
+                if self.may_choose(cx, d, p.pdga_number, p.division) {
                     let text = if d.is_some_and(Draft::is_auction) {
                         "Put up"
                     } else {
@@ -580,7 +605,6 @@ impl DraftPage {
             ui.label("Add players with ☆.");
             return;
         }
-        let taken: HashSet<i32> = d.map_or(HashSet::new(), Draft::taken);
         let (mut swap, mut remove) = (None, None);
         let count = self.wishes.len();
         for (i, number) in self.wishes.clone().into_iter().enumerate() {
@@ -589,7 +613,7 @@ impl DraftPage {
                 .ok()
                 .and_then(|all| all.iter().find(|p| p.pdga_number == number));
             let Some(p) = known.cloned() else { continue };
-            let gone = taken.contains(&number);
+            let gone = d.is_some_and(|d| d.is_gone(number, p.division));
             player_row_with(ui, &p, gone, |ui| {
                 if ui.button("✖").on_hover_text("Remove").clicked() {
                     remove = Some(i);
@@ -600,7 +624,7 @@ impl DraftPage {
                 if ui.add_enabled(i > 0, egui::Button::new("⏶")).clicked() {
                     swap = Some((i - 1, i));
                 }
-                if !gone && self.may_choose(cx, d, p.division) {
+                if !gone && self.may_choose(cx, d, number, p.division) {
                     let text = if d.is_some_and(Draft::is_auction) {
                         "Put up"
                     } else {
@@ -650,11 +674,21 @@ impl DraftPage {
                         }
                     }
                     ui.label(RichText::new(under).small().color(theme::MUTED));
-                    for p in d.picks.iter().filter(|p| p.user_id == t.user_id) {
-                        let price = p.price.map_or(String::new(), |p| format!(" · {p}"));
-                        ui.label(
-                            RichText::new(format!("{} · {}{price}", p.division.label(), p.player)).size(14.0),
-                        );
+                    for roster in 0..d.rosters.len() {
+                        if let Some(name) = d.roster_name(roster) {
+                            ui.label(RichText::new(name).size(14.0).color(theme::ACCENT));
+                        }
+                        for p in d
+                            .picks
+                            .iter()
+                            .filter(|p| p.user_id == t.user_id && p.roster == roster)
+                        {
+                            let price = p.price.map_or(String::new(), |p| format!(" · {p}"));
+                            ui.label(
+                                RichText::new(format!("{} · {}{price}", p.division.label(), p.player))
+                                    .size(14.0),
+                            );
+                        }
                     }
                 });
         }
@@ -694,6 +728,11 @@ impl DraftPage {
                     self.confirm = None;
                     return;
                 };
+                let open = d.open_rosters(cx.me, number, player.division);
+                if !open.contains(&self.roster) {
+                    self.roster = open.first().copied().unwrap_or(0);
+                }
+                let roster = &mut self.roster;
                 let auction = d.is_auction();
                 let max = d
                     .teams
@@ -708,6 +747,15 @@ impl DraftPage {
                 let ((send, no), close) = widgets::dialog(ctx, title, |ui| {
                     ui.label(RichText::new(&player.name).strong().size(18.0));
                     widgets::muted(ui, &player.about());
+                    if d.rosters.len() > 1 {
+                        ui.add_space(4.0);
+                        ui.label("To which roster?");
+                        for (i, r) in d.rosters.iter().enumerate() {
+                            ui.add_enabled_ui(open.contains(&i), |ui| {
+                                ui.radio_value(roster, i, &r.name);
+                            });
+                        }
+                    }
                     if auction {
                         ui.horizontal(|ui| {
                             ui.label("Your first bid");
@@ -717,10 +765,15 @@ impl DraftPage {
                     if let Some(e) = error {
                         widgets::error(ui, e);
                     }
-                    widgets::dialog_buttons(ui, if auction { "Put up" } else { "Pick" }, true, busy)
+                    let button = if auction { "Put up" } else { "Pick" };
+                    widgets::dialog_buttons(ui, button, !open.is_empty(), busy)
                 });
                 if send {
-                    let body = json!({"pdga_number": number, "bid": auction.then_some(self.first_bid)});
+                    let body = json!({
+                        "pdga_number": number,
+                        "roster": self.roster,
+                        "bid": auction.then_some(self.first_bid),
+                    });
                     let path = self.path("/pick");
                     self.submit.start(cx.api.post(&path, Some(&body)));
                 } else if (no || close) && !busy {
@@ -739,6 +792,9 @@ fn picks(ui: &mut Ui, d: &Draft) {
     let round = d.teams.len().max(1);
     for (i, p) in d.picks.iter().enumerate().rev() {
         let price = p.price.map_or(String::new(), |p| format!(" for {p}"));
+        let to = d
+            .roster_name(p.roster)
+            .map_or(String::new(), |r| format!(" to {r}"));
         // Nobody has turns of their own in an auction
         let number = if d.settings.model == DraftModel::Auction {
             format!("{}", i + 1)
@@ -749,7 +805,7 @@ fn picks(ui: &mut Ui, d: &Draft) {
             ui.label(RichText::new(number).color(theme::MUTED).monospace());
             ui.add(
                 egui::Label::new(format!(
-                    "{}: {} ({}){price}",
+                    "{}: {} ({}){to}{price}",
                     d.name(p.user_id),
                     p.player,
                     p.division.label()

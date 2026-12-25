@@ -61,6 +61,7 @@ pub async fn create(db: &DatabaseConnection, tournament_id: i32, new: NewPlaceho
         level: Set(level.into()),
         ended_at: Set(None),
         start_date: Set(new.start_date),
+        end_date: Set(None),
     }
     .insert(&txn)
     .await

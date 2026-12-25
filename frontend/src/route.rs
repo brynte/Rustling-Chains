@@ -28,6 +28,11 @@ pub fn reset_token(hash: &str) -> Option<&str> {
     hash.strip_prefix("#/reset/").filter(|t| !t.is_empty())
 }
 
+/// The secret in the link of an invitation that was mailed.
+pub fn invite_token(hash: &str) -> Option<&str> {
+    hash.strip_prefix("#/invite/").filter(|t| !t.is_empty())
+}
+
 impl Route {
     pub fn parse(hash: &str) -> Self {
         let parts: Vec<&str> = hash
