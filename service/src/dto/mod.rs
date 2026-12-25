@@ -193,6 +193,10 @@ pub enum CompetitionLevel {
     ElitePlus,
     Elite,
     Silver,
+    ATier,
+    BTier,
+    CTier,
+    League,
 }
 
 impl From<sea_orm_active_enums::CompetitionLevel> for CompetitionLevel {
@@ -203,6 +207,10 @@ impl From<sea_orm_active_enums::CompetitionLevel> for CompetitionLevel {
             sea_orm_active_enums::CompetitionLevel::ElitePlus => CompetitionLevel::ElitePlus,
             sea_orm_active_enums::CompetitionLevel::Elite => CompetitionLevel::Elite,
             sea_orm_active_enums::CompetitionLevel::Silver => CompetitionLevel::Silver,
+            sea_orm_active_enums::CompetitionLevel::ATier => CompetitionLevel::ATier,
+            sea_orm_active_enums::CompetitionLevel::BTier => CompetitionLevel::BTier,
+            sea_orm_active_enums::CompetitionLevel::CTier => CompetitionLevel::CTier,
+            sea_orm_active_enums::CompetitionLevel::League => CompetitionLevel::League,
             _ => panic!("Invalid competition level"),
         }
     }

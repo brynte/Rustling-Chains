@@ -10,6 +10,7 @@ mod m20240317_131336_log_exchanges;
 mod m20240506_172259_add_round_type;
 mod m20261225_120000_manual_scores;
 mod m20261225_130000_emails_and_password_resets;
+mod m20261225_170000_pdga_tiers;
 mod macros;
 
 pub struct Migrator;
@@ -28,6 +29,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20240506_172259_add_round_type::Migration),
             Box::new(m20261225_120000_manual_scores::Migration),
             Box::new(m20261225_130000_emails_and_password_resets::Migration),
+            Box::new(m20261225_170000_pdga_tiers::Migration),
         ]
     }
 }

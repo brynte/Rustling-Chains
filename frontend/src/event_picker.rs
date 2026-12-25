@@ -287,7 +287,7 @@ impl EventPicker {
                 if level == Level::Silver {
                     widgets::muted(
                         ui,
-                        "PDGA has no tier for Silver, so all A-tier events are listed.",
+                        "PDGA has the Silver series among the A-tier events, so all of those are listed.",
                     );
                 }
                 if let Some(calendar) = &self.calendar {
@@ -361,7 +361,7 @@ fn list(
     let events: Vec<&UpcomingEvent> = calendar
         .events
         .iter()
-        .filter(|e| e.level == level && !added.contains(&(e.id as i32)))
+        .filter(|e| level.includes(e.level) && !added.contains(&(e.id as i32)))
         .collect();
 
     ui.label("Area");

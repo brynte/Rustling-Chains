@@ -327,6 +327,10 @@ impl From<CompetitionLevel> for sea_orm_active_enums::CompetitionLevel {
             CompetitionLevel::ElitePlus => sea_orm_active_enums::CompetitionLevel::ElitePlus,
             CompetitionLevel::Elite => sea_orm_active_enums::CompetitionLevel::Elite,
             CompetitionLevel::Silver => sea_orm_active_enums::CompetitionLevel::Silver,
+            CompetitionLevel::ATier => sea_orm_active_enums::CompetitionLevel::ATier,
+            CompetitionLevel::BTier => sea_orm_active_enums::CompetitionLevel::BTier,
+            CompetitionLevel::CTier => sea_orm_active_enums::CompetitionLevel::CTier,
+            CompetitionLevel::League => sea_orm_active_enums::CompetitionLevel::League,
         }
     }
 }
@@ -338,7 +342,9 @@ impl CompetitionLevel {
             CompetitionLevel::Playoff => 1.5,
             CompetitionLevel::ElitePlus => 1.25,
             CompetitionLevel::Elite => 1.0,
-            CompetitionLevel::Silver => 0.5,
+            CompetitionLevel::Silver | CompetitionLevel::ATier => 0.5,
+            CompetitionLevel::BTier => 0.25,
+            CompetitionLevel::CTier | CompetitionLevel::League => 0.1,
         }
     }
 }

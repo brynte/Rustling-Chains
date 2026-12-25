@@ -88,15 +88,23 @@ pub enum Level {
     ElitePlus,
     Elite,
     Silver,
+    ATier,
+    BTier,
+    CTier,
+    League,
 }
 
 impl Level {
-    pub const ALL: [Self; 5] = [
+    pub const ALL: [Self; 9] = [
         Self::Major,
         Self::Playoff,
         Self::ElitePlus,
         Self::Elite,
         Self::Silver,
+        Self::ATier,
+        Self::BTier,
+        Self::CTier,
+        Self::League,
     ];
 
     pub fn label(self) -> &'static str {
@@ -106,7 +114,16 @@ impl Level {
             Self::ElitePlus => "Elite+",
             Self::Elite => "Elite",
             Self::Silver => "Silver",
+            Self::ATier => "A-tier",
+            Self::BTier => "B-tier",
+            Self::CTier => "C-tier",
+            Self::League => "League",
         }
+    }
+
+    /// Whether an event that PDGA has in the tier `listed` can be one of these.
+    pub fn includes(self, listed: Self) -> bool {
+        self == listed || (self == Self::Silver && listed == Self::ATier)
     }
 }
 

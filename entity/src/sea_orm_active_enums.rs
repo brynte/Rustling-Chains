@@ -15,6 +15,14 @@ pub enum CompetitionLevel {
     Playoff,
     #[sea_orm(string_value = "Silver")]
     Silver,
+    #[sea_orm(string_value = "ATier")]
+    ATier,
+    #[sea_orm(string_value = "BTier")]
+    BTier,
+    #[sea_orm(string_value = "CTier")]
+    CTier,
+    #[sea_orm(string_value = "League")]
+    League,
     #[sea_orm(string_value = "competition_level")]
     CompetitionLevel,
 }

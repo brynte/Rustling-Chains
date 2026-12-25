@@ -16,11 +16,18 @@ const SEARCH: &str = "https://www.pdga.com/tour/search";
 const PAUSE: Duration = Duration::from_secs(10);
 const REFRESH: Duration = Duration::from_secs(12 * 60 * 60);
 const RETRY: Duration = Duration::from_secs(10 * 60);
-const MAX_PAGES: usize = 60;
+const MAX_PAGES: usize = 200;
 
-/// The short list first, so that the biggest events are there at once.
-/// The Silver series is sanctioned as A-tier.
-const SEARCHES: [&[&str]; 2] = [&["M", "XM", "ES", "NT"], &["A"]];
+/// PDGA's tiers, with the short lists first, so that the biggest events are
+/// there at once. X is for unusual formats, and A/B is A for the pros and B for
+/// the amateurs. PDGA also has D, H and W, but no events in them.
+const SEARCHES: [&[&str]; 5] = [
+    &["M", "XM", "ES", "NT"],
+    &["A", "A/B", "A/C", "XA"],
+    &["B", "B/A", "B/C", "XB"],
+    &["C", "C/A", "C/B", "XC"],
+    &["L"],
+];
 
 #[derive(Serialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct UpcomingEvent {
@@ -191,8 +198,13 @@ fn level(tier: &str, name: &str) -> Option<CompetitionLevel> {
         "ES" | "NT" if name.contains("playoff") => CompetitionLevel::Playoff,
         "ES" | "NT" if name.contains("dgpt+") => CompetitionLevel::ElitePlus,
         "ES" | "NT" => CompetitionLevel::Elite,
-        "A" => CompetitionLevel::Silver,
-        _ => return None,
+        "L" => CompetitionLevel::League,
+        _ => match tier.trim_start_matches('X').chars().next()? {
+            'A' => CompetitionLevel::ATier,
+            'B' => CompetitionLevel::BTier,
+            'C' => CompetitionLevel::CTier,
+            _ => return None,
+        },
     })
 }
 
@@ -259,8 +271,14 @@ mod tests {
             ("ES", "DGPT Playoffs - MVP Open x OTB", Some(Playoff)),
             ("ES", "DGPT+ Ledgestone Open", Some(ElitePlus)),
             ("ES", "DGPT - Swedish Open", Some(Elite)),
-            ("A", "DGPT Silver - Ale Open", Some(Silver)),
-            ("C", "Vintertour", None),
+            ("A", "Ale Open", Some(ATier)),
+            ("XA", "Ale Dubbel", Some(ATier)),
+            ("B/A", "Ale Open", Some(BTier)),
+            ("C", "Vintertour", Some(CTier)),
+            ("XC", "Ale Dubbel", Some(CTier)),
+            ("L", "Onsdagsligan", Some(League)),
+            ("D", "Ale", None),
+            ("", "Ale", None),
         ] {
             assert_eq!(level(tier, name), expected, "{name}");
         }
