@@ -1,6 +1,8 @@
 //! A draft against the computer, to try the models. Nothing of it is saved.
 
 use crate::api::Load;
+use crate::draft_setup::PICK_TIMES;
+use crate::status::countdown;
 use crate::theme;
 use crate::types::{Division, DraftModel, DraftPageData, PoolPlayer};
 use crate::widgets::{self, Cx};
@@ -78,6 +80,10 @@ struct Game {
     picks: Vec<(usize, PoolPlayer)>,
     chance: Chance,
     next_at: f64,
+    /// For each pick; None for no limit.
+    seconds: Option<i64>,
+    /// How many picks there were when the clock started, and when it did.
+    clock: (usize, f64),
 }
 
 impl Game {
@@ -102,6 +108,23 @@ impl Game {
 
     fn is_free(&self, player: i32) -> bool {
         self.owner(player).is_none()
+    }
+
+    /// What a real draft does when the time is up: the first free one on the
+    /// user's list, or else the best rated.
+    fn time_up(&self, players: &[PoolPlayer], wishes: &[i32]) -> Option<PoolPlayer> {
+        let open = |p: &&PoolPlayer| self.is_free(p.pdga_number) && self.room(self.me, p.division);
+        let wished = wishes
+            .iter()
+            .find_map(|w| players.iter().filter(open).find(|p| p.pdga_number == *w));
+        // In the division with the fewest players. They are in the order of their
+        // ratings.
+        let has = |d: Division| {
+            let mine = |(t, p): &&(usize, PoolPlayer)| *t == self.me && p.division == d;
+            self.picks.iter().filter(mine).count()
+        };
+        let best = || players.iter().filter(open).min_by_key(|p| has(p.division));
+        wished.or_else(best).cloned()
     }
 
     /// One of the best that there is room for; mostly the very best. The players
@@ -134,7 +157,10 @@ pub struct PracticePage {
     slots: usize,
     shared: bool,
     divisions: Vec<Division>,
+    seconds: Option<i64>,
     game: Option<Game>,
+    /// On a narrow page, instead of the players.
+    show_teams: bool,
     search: String,
     division: Option<Division>,
 }
@@ -151,7 +177,9 @@ impl PracticePage {
             slots: 3,
             shared: false,
             divisions: Division::ALL.to_vec(),
+            seconds: Some(90),
             game: None,
+            show_teams: false,
             search: String::new(),
             division: None,
         }
@@ -165,6 +193,9 @@ impl PracticePage {
                 self.slots = r.slots.max(1) as usize;
                 self.shared = r.shared;
                 self.divisions.clone_from(&r.divisions);
+            }
+            if let Some(plan) = self.page.ok().and_then(|p| p.planned.as_ref()) {
+                self.seconds = plan.draft.settings.seconds;
             }
         }
         ui.heading("Practice draft");
@@ -223,6 +254,21 @@ impl PracticePage {
             ui.add(DragValue::new(&mut self.slots).range(1..=20));
         });
         ui.checkbox(&mut self.shared, "The divisions share the slots");
+        widgets::section(ui, "Time for each pick");
+        let now = PICK_TIMES.iter().find(|(t, _)| *t == self.seconds);
+        egui::ComboBox::from_id_salt("pick_time")
+            .selected_text(now.map_or("", |t| t.1))
+            .show_ui(ui, |ui| {
+                for (time, label) in PICK_TIMES {
+                    ui.selectable_value(&mut self.seconds, time, label);
+                }
+            });
+        if self.seconds.is_some() {
+            widgets::muted(
+                ui,
+                "When the time is up, the first free player on your list is chosen, or else the best rated one.",
+            );
+        }
         ui.add_space(8.0);
         if !enough {
             widgets::error(ui, "There are not enough players for that many teams and slots.");
@@ -245,6 +291,8 @@ impl PracticePage {
                 picks: Vec::new(),
                 chance,
                 next_at: ui.input(|i| i.time) + PAUSE,
+                seconds: self.seconds,
+                clock: (0, ui.input(|i| i.time)),
             });
         }
     }
@@ -265,6 +313,24 @@ impl PracticePage {
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_secs_f64(PAUSE / 2.0));
         }
+        // It starts again with every pick
+        if game.clock.0 != game.picks.len() {
+            game.clock = (game.picks.len(), now);
+        }
+        let mut left = game.seconds.map(|s| s as f64 - (now - game.clock.1));
+        if left.is_some_and(|l| l <= 0.0) && game.on_turn() == Some(game.me) {
+            let wishes = self.page.ok().map_or(&[][..], |p| p.wishes.as_slice());
+            if let Some(p) = game.time_up(players, wishes) {
+                game.picks.push((game.me, p));
+            }
+            game.next_at = now + PAUSE;
+            game.clock = (game.picks.len(), now);
+            left = game.seconds.map(|s| s as f64);
+        }
+        if left.is_some() && game.on_turn().is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(250));
+        }
         let (color, text) = match game.on_turn() {
             None => (theme::GOOD, "The practice draft is done".to_owned()),
             Some(t) if t == game.me => (theme::WARN, "Your turn to pick".to_owned()),
@@ -282,6 +348,15 @@ impl PracticePage {
                         .size(18.0)
                         .color(egui::Color32::WHITE),
                 );
+                if let Some(left) = left.filter(|_| game.on_turn().is_some()) {
+                    ui.label(
+                        RichText::new(countdown(left.ceil() as i64))
+                            .strong()
+                            .size(30.0)
+                            .monospace()
+                            .color(egui::Color32::WHITE),
+                    );
+                }
                 let coming = game.turns.iter().skip(game.picks.len() + 1).take(6);
                 let next: Vec<_> = coming.map(|t| team_name(game, *t)).collect();
                 if !next.is_empty() {
@@ -299,17 +374,29 @@ impl PracticePage {
                 for (i, ui) in columns.iter_mut().enumerate() {
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         if i == 0 {
-                            list(ui, cx, game, players, &mut self.search, &mut self.division, now);
+                            search_row(ui, game, &mut self.search, &mut self.division);
+                            scrolled(ui, "players", |ui| {
+                                list(ui, cx, game, players, &self.search, self.division, now)
+                            });
                         } else {
-                            teams(ui, cx, game);
+                            scrolled(ui, "teams", |ui| teams(ui, cx, game));
                         }
                     });
                 }
             });
         } else {
-            list(ui, cx, game, players, &mut self.search, &mut self.division, now);
-            widgets::section(ui, "Teams");
-            teams(ui, cx, game);
+            ui.horizontal(|ui| {
+                ui.selectable_value(&mut self.show_teams, false, "Players");
+                ui.selectable_value(&mut self.show_teams, true, "Teams");
+            });
+            if self.show_teams {
+                scrolled(ui, "teams", |ui| teams(ui, cx, game));
+            } else {
+                search_row(ui, game, &mut self.search, &mut self.division);
+                scrolled(ui, "players", |ui| {
+                    list(ui, cx, game, players, &self.search, self.division, now)
+                });
+            }
         }
         if again {
             self.game = None;
@@ -325,15 +412,23 @@ fn team_name(game: &Game, team: usize) -> String {
     }
 }
 
-fn list(
-    ui: &mut Ui,
-    cx: &Cx,
-    game: &mut Game,
-    players: &[PoolPlayer],
-    search: &mut String,
-    division: &mut Option<Division>,
-    now: f64,
-) {
+/// Scrolls by itself, so that the clock is always seen.
+fn scrolled(ui: &mut Ui, name: &str, add: impl FnOnce(&mut Ui)) {
+    let bottom = ui.ctx().content_rect().bottom();
+    let height = (bottom - ui.next_widget_position().y - 24.0).max(260.0);
+    egui::ScrollArea::vertical()
+        .id_salt(name)
+        .max_height(height)
+        .min_scrolled_height(height)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            // Room for the scroll bar
+            ui.set_width(ui.available_width() - 10.0);
+            add(ui);
+        });
+}
+
+fn search_row(ui: &mut Ui, game: &Game, search: &mut String, division: &mut Option<Division>) {
     ui.horizontal_wrapped(|ui| {
         ui.add(
             widgets::field(search)
@@ -342,11 +437,22 @@ fn list(
         );
         if game.divisions.len() > 1 {
             ui.selectable_value(division, None, "All");
-            for d in game.divisions.clone() {
-                ui.selectable_value(division, Some(d), d.label());
+            for d in &game.divisions {
+                ui.selectable_value(division, Some(*d), d.label());
             }
         }
     });
+}
+
+fn list(
+    ui: &mut Ui,
+    cx: &Cx,
+    game: &mut Game,
+    players: &[PoolPlayer],
+    search: &str,
+    division: Option<Division>,
+    now: f64,
+) {
     let words: Vec<String> = search
         .to_lowercase()
         .split_whitespace()
@@ -408,6 +514,45 @@ mod tests {
     use super::*;
 
     #[test]
+    fn time_is_up() {
+        let player = |pdga_number, division, rating| PoolPlayer {
+            pdga_number,
+            name: String::new(),
+            division,
+            rating,
+        };
+        let (m, f) = (Division::ALL[0], Division::ALL[1]);
+        let players = [
+            player(1, m, Some(1050)),
+            player(2, m, Some(1040)),
+            player(3, f, Some(980)),
+            player(4, f, None),
+        ];
+        let mut game = Game {
+            teams: 2,
+            me: 0,
+            slots: 1,
+            shared: false,
+            divisions: vec![m, f],
+            turns: vec![0, 1, 1, 0],
+            picks: Vec::new(),
+            chance: Chance(1),
+            next_at: 0.0,
+            seconds: Some(30),
+            clock: (0, 0.0),
+        };
+        let chosen = |g: &Game, wishes: &[i32]| g.time_up(&players, wishes).map(|p| p.pdga_number);
+        assert_eq!(chosen(&game, &[]), Some(1));
+        assert_eq!(chosen(&game, &[4, 2]), Some(4));
+        // Someone else has the first wish
+        game.picks.push((1, players[3].clone()));
+        assert_eq!(chosen(&game, &[4, 2]), Some(2));
+        // No room for another man
+        game.picks.push((0, players[0].clone()));
+        assert_eq!(chosen(&game, &[2]), Some(3));
+    }
+
+    #[test]
     fn whose_turn() {
         let mut chance = Chance(42);
         let mut of = |model, teams, rounds| turns(model, teams, rounds, &mut chance);
@@ -450,6 +595,8 @@ mod tests {
             picks: Vec::new(),
             chance,
             next_at: 0.0,
+            seconds: None,
+            clock: (0, 0.0),
         };
         while let Some(t) = game.on_turn() {
             let p = game.choice(&players, t).unwrap();

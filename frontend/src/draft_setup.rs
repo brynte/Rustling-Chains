@@ -9,7 +9,7 @@ use crate::widgets::{self, Cx};
 use chrono::{DateTime, Utc};
 use egui::Ui;
 
-const PICK_TIMES: [(Option<i64>, &str); 9] = [
+pub const PICK_TIMES: [(Option<i64>, &str); 9] = [
     (Some(30), "30 seconds"),
     (Some(60), "1 minute"),
     (Some(90), "90 seconds"),
