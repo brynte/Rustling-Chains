@@ -86,6 +86,18 @@ pub struct CreateTournament {
     pub divisions: Vec<Division>,
 }
 
+/// What the owner can change afterwards.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TournamentSettings {
+    pub name: String,
+    pub owner_id: i32,
+    pub max_picks_per_user: i32,
+    pub bench_size: i32,
+    pub divisions: Vec<Division>,
+    /// Whether to remove the picks whose slot or division disappears.
+    pub remove_picks: bool,
+}
+
 #[derive(Clone, Debug, Deserialize)]
 pub struct User {
     pub id: i32,

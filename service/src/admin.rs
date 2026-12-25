@@ -160,13 +160,16 @@ pub struct UserSettings {
     admin: bool,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Serialize, Deserialize, JsonSchema)]
 pub struct TournamentSettings {
     name: String,
     owner_id: i32,
     max_picks_per_user: i32,
     bench_size: i32,
     divisions: Vec<Division>,
+    /// Whether to remove the picks whose slot or division disappears
+    #[serde(default)]
+    remove_picks: bool,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -552,6 +555,47 @@ pub async fn delete_user(db: &DatabaseConnection, me: i32, id: i32) -> Result<()
     commit(txn).await
 }
 
+pub async fn tournament_settings(db: &impl ConnectionTrait, id: i32) -> Result<TournamentSettings> {
+    let tournament = find_tournament(db, id).await?;
+    let divisions: Vec<Division> = fantasy_tournament_division::Entity::find()
+        .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(id))
+        .all(db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|d| d.division.into())
+        .collect();
+    Ok(TournamentSettings {
+        name: tournament.name,
+        owner_id: tournament.owner,
+        max_picks_per_user: tournament.max_picks_per_user,
+        bench_size: tournament.bench_size,
+        // Always in the same order
+        divisions: [Division::MPO, Division::FPO]
+            .into_iter()
+            .filter(|d| divisions.contains(d))
+            .collect(),
+        remove_picks: false,
+    })
+}
+
+/// An owner can only hand over the tournament to someone who takes part in it.
+pub async fn require_owner_candidate(
+    db: &impl ConnectionTrait,
+    id: i32,
+    new: &TournamentSettings,
+) -> Result<()> {
+    if find_tournament(db, id).await?.owner == new.owner_id {
+        return Ok(());
+    }
+    match find_member(db, id, new.owner_id).await? {
+        Some(m) if m.invitation_status == FantasyTournamentInvitationStatus::Accepted => Ok(()),
+        _ => Err(GenericError::BadRequest(
+            "The new owner must take part in the tournament",
+        )),
+    }
+}
+
 pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: TournamentSettings) -> Result<()> {
     let name = checked_name(&new.name)?;
     if !(1..=MAX_PICKS).contains(&new.max_picks_per_user) {
@@ -583,11 +627,22 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     }
     let mut tournament = tournament.into_active_model();
     find_user(&txn, new.owner_id).await?;
-    let picks = fantasy_pick::Entity::find()
+    let mut picks = fantasy_pick::Entity::find()
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
         .all(&txn)
         .await
         .map_err(db_error)?;
+    if new.remove_picks {
+        let (fit, gone): (Vec<_>, Vec<_>) = picks.into_iter().partition(|p| {
+            p.pick_number <= new.max_picks_per_user && divisions.contains(&p.division.clone().into())
+        });
+        picks = fit;
+        fantasy_pick::Entity::delete_many()
+            .filter(fantasy_pick::Column::Id.is_in(gone.iter().map(|p| p.id)))
+            .exec(&txn)
+            .await
+            .map_err(db_error)?;
+    }
     if picks.iter().any(|p| p.pick_number > new.max_picks_per_user) {
         return Err(GenericError::Conflict(
             "Someone has a pick in a slot that would disappear. Remove it first",

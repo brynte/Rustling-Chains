@@ -15,6 +15,7 @@ mod picks;
 mod points_page;
 mod route;
 mod scores;
+mod settings_dialog;
 mod theme;
 mod tournament;
 mod tournaments;

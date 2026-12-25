@@ -4,6 +4,7 @@ use crate::api::{segment, Load, Submit};
 use crate::create_dialog::{CreateDialog, Outcome};
 use crate::event_picker::EventPicker;
 use crate::route::Route;
+use crate::settings_dialog::{self, SettingsDialog};
 use crate::theme;
 use crate::types::{is_placeholder, Competition, ExchangeWindow, Participant, Parts, Tournament};
 use crate::widgets::{self, Cx};
@@ -34,6 +35,7 @@ pub struct TournamentPage {
     add: Option<(EventPicker, Submit)>,
     parts: Load<Parts>,
     new_sub: Option<CreateDialog>,
+    settings: Option<SettingsDialog>,
     /// Asking whether to remove this sub-tournament.
     remove: Option<Submit>,
 }
@@ -53,6 +55,7 @@ impl TournamentPage {
             add: None,
             parts: Load::new(api.get(&parts_path(id))),
             new_sub: None,
+            settings: None,
             remove: None,
         }
     }
@@ -88,6 +91,9 @@ impl TournamentPage {
                 if ui.button("Add competition").clicked() {
                     self.add = Some(Default::default());
                 }
+            }
+            if owner && ui.button("Settings").clicked() {
+                self.settings = Some(SettingsDialog::new(cx, self.id, sub));
             }
             if ui.button("Points").clicked() {
                 *cx.go = Some(Route::Points(self.id));
@@ -130,6 +136,7 @@ impl TournamentPage {
         self.invite_dialog(ui.ctx(), cx);
         self.add_dialog(ui.ctx(), cx);
         self.new_sub_dialog(ui.ctx(), cx);
+        self.settings_dialog(ui.ctx(), cx);
         self.remove_dialog(ui.ctx(), cx);
     }
 
@@ -204,6 +211,25 @@ impl TournamentPage {
         if let Some(picker) = connect {
             self.add = Some((picker, Submit::default()));
         }
+    }
+
+    fn settings_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {
+        let Some(dialog) = &mut self.settings else {
+            return;
+        };
+        let participants = self.participants.ok().map_or(&[][..], |p| p.as_slice());
+        match dialog.show(ctx, cx, participants) {
+            settings_dialog::Outcome::Open => return,
+            settings_dialog::Outcome::Cancelled => {}
+            settings_dialog::Outcome::Saved => {
+                cx.toasts.add(ctx, "Saved");
+                let id = self.id;
+                self.tournament
+                    .reload(cx.api.get(&format!("/fantasy-tournament/{id}")));
+                self.parts.reload(cx.api.get(&parts_path(id)));
+            }
+        }
+        self.settings = None;
     }
 
     fn new_sub_dialog(&mut self, ctx: &egui::Context, cx: &mut Cx) {

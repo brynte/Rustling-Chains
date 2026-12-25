@@ -21,6 +21,7 @@ use parts::*;
 use placeholder::*;
 use query::*;
 use scoring::*;
+use settings::*;
 use service::*;
 
 pub mod account;
@@ -31,6 +32,7 @@ pub mod parts;
 pub mod placeholder;
 pub mod query;
 pub mod scoring;
+pub mod settings;
 pub mod utils;
 
 pub mod endpoints {
@@ -87,6 +89,8 @@ pub fn routes() -> Vec<Route> {
         get_competitions,
         add_placeholder,
         get_parts,
+        get_settings,
+        set_settings,
         add_sub_tournament,
         remove_sub_tournament,
         get_scoring,

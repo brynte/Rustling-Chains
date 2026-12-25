@@ -1,0 +1,170 @@
+//! Changes a tournament that exists already.
+
+use crate::api::{Load, Submit};
+use crate::types::{Division, Participant, TournamentSettings};
+use crate::widgets::{self, Cx};
+use egui::Ui;
+
+pub struct SettingsDialog {
+    path: String,
+    /// The owner of a sub-tournament follows the main one.
+    sub: bool,
+    saved: Load<TournamentSettings>,
+    draft: Option<TournamentSettings>,
+    submit: Submit,
+}
+
+pub enum Outcome {
+    Open,
+    Cancelled,
+    Saved,
+}
+
+impl SettingsDialog {
+    pub fn new(cx: &Cx, tournament: i32, sub: bool) -> Self {
+        let path = format!("/fantasy-tournament/{tournament}/settings");
+        Self {
+            saved: Load::new(cx.api.get(&path)),
+            path,
+            sub,
+            draft: None,
+            submit: Submit::default(),
+        }
+    }
+
+    pub fn show(&mut self, ctx: &egui::Context, cx: &mut Cx, participants: &[Participant]) -> Outcome {
+        if self.saved.poll(cx.api) {
+            self.draft = self.saved.ok().cloned();
+        }
+        if self.submit.poll(cx.api) {
+            return Outcome::Saved;
+        }
+        let busy = self.submit.busy();
+        let ((send, cancel), close) = widgets::dialog(ctx, "Settings", |ui| {
+            let ready = match (&mut self.draft, self.saved.ok()) {
+                (Some(draft), Some(saved)) => {
+                    ui.add_enabled_ui(!busy, |ui| fields(ui, draft, saved, self.sub, participants));
+                    draft != saved && !draft.name.trim().is_empty() && !draft.divisions.is_empty()
+                }
+                _ => {
+                    widgets::loaded(ui, &self.saved, |_, _| {});
+                    false
+                }
+            };
+            if let Some(e) = &self.submit.error {
+                widgets::error(ui, e);
+            }
+            widgets::dialog_buttons(ui, "Save", ready, busy)
+        });
+        if let (true, Some(draft)) = (send, &self.draft) {
+            self.submit.start(cx.api.post(&self.path, Some(draft)));
+        } else if (cancel || close) && !busy {
+            return Outcome::Cancelled;
+        }
+        Outcome::Open
+    }
+}
+
+/// Whether there may be picks without a place after the change.
+fn shrinks(draft: &TournamentSettings, saved: &TournamentSettings) -> bool {
+    draft.max_picks_per_user < saved.max_picks_per_user
+        || saved.divisions.iter().any(|d| !draft.divisions.contains(d))
+}
+
+fn fields(
+    ui: &mut Ui,
+    draft: &mut TournamentSettings,
+    saved: &TournamentSettings,
+    sub: bool,
+    participants: &[Participant],
+) {
+    ui.label("Name");
+    ui.add(widgets::field(&mut draft.name).desired_width(f32::INFINITY));
+    ui.horizontal(|ui| {
+        ui.label("Picks per player");
+        ui.add(egui::DragValue::new(&mut draft.max_picks_per_user).range(1..=50));
+    });
+    draft.bench_size = draft.bench_size.min(draft.max_picks_per_user - 1);
+    ui.horizontal(|ui| {
+        ui.label("Of them on the bench");
+        ui.add(egui::DragValue::new(&mut draft.bench_size).range(0..=draft.max_picks_per_user - 1));
+    });
+    ui.horizontal(|ui| {
+        ui.label("Divisions");
+        for d in Division::ALL {
+            let mut on = draft.divisions.contains(&d);
+            if ui.checkbox(&mut on, d.label()).changed() {
+                // In a fixed order, so that off and on again is no change.
+                draft.divisions = Division::ALL
+                    .into_iter()
+                    .filter(|x| if *x == d { on } else { draft.divisions.contains(x) })
+                    .collect();
+            }
+        }
+    });
+    if draft.max_picks_per_user != saved.max_picks_per_user || draft.bench_size != saved.bench_size {
+        widgets::muted(
+            ui,
+            "The last slots are the bench. Points already given stay as they are.",
+        );
+    }
+    if shrinks(draft, saved) {
+        ui.checkbox(&mut draft.remove_picks, "Remove picks that no longer fit");
+        widgets::muted(
+            ui,
+            "Otherwise nothing is saved if someone has such a pick. Removed picks do not come back.",
+        );
+    } else {
+        draft.remove_picks = false;
+    }
+    if sub {
+        return;
+    }
+    ui.label("Owner");
+    let name = |id: i32| {
+        participants
+            .iter()
+            .find(|p| p.user.id == id)
+            .map_or("Unknown", |p| p.user.username.as_str())
+    };
+    egui::ComboBox::from_id_salt("owner")
+        .width(ui.available_width() - 10.0)
+        .selected_text(name(draft.owner_id))
+        .show_ui(ui, |ui| {
+            for p in participants {
+                ui.selectable_value(&mut draft.owner_id, p.user.id, &p.user.username);
+            }
+        });
+    if draft.owner_id != saved.owner_id {
+        widgets::muted(
+            ui,
+            "Only the new owner and admins can then change the tournament.",
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shrinking() {
+        let saved = TournamentSettings {
+            name: "A".into(),
+            owner_id: 1,
+            max_picks_per_user: 3,
+            bench_size: 1,
+            divisions: Division::ALL.to_vec(),
+            remove_picks: false,
+        };
+        let with = |f: fn(&mut TournamentSettings)| {
+            let mut s = saved.clone();
+            f(&mut s);
+            shrinks(&s, &saved)
+        };
+        assert!(!with(|s| s.max_picks_per_user = 5));
+        assert!(!with(|s| s.bench_size = 0));
+        assert!(with(|s| s.max_picks_per_user = 2));
+        assert!(with(|s| s.divisions = vec![Division::Mpo]));
+    }
+}
