@@ -1,4 +1,3 @@
-use bcrypt::verify;
 use itertools::Itertools;
 
 use dto::InvitationStatus;
@@ -19,11 +18,6 @@ pub enum Auth {
     Password(String),
     Cookie(String),
 }
-/// `verify` returns `Ok(false)` for a wrong password, so `is_ok()` is not enough.
-pub(crate) fn password_matches(password: &str, hashed_password: &str) -> bool {
-    verify(password, hashed_password).unwrap_or(false)
-}
-
 /// Finds the account by username or, failing that, by e-mail address.
 pub async fn find_by_login(db: &DatabaseConnection, login: &str) -> Result<Option<user::Model>, DbErr> {
     use sea_orm::sea_query::Func;
@@ -46,11 +40,13 @@ pub async fn authenticate(db: &DatabaseConnection, username: String, auth: Auth)
                     .filter(user_authentication::Column::UserId.eq(user.id))
                     .one(db)
                     .await?;
-                if let Some(user_auth) = user_auth {
-                    Ok(password_matches(&password, &user_auth.hashed_password))
-                } else {
-                    Ok(false)
+                let Some(user_auth) = user_auth else { return Ok(false) };
+                let hashed = &user_auth.hashed_password;
+                let right = crate::password::matches(&password, hashed).await;
+                if right {
+                    crate::password::renew(db, user.id, &password, hashed).await;
                 }
+                Ok(right)
             }
             Auth::Cookie(cookie_value) => {
                 let user_cookie = UserCookies::find()
@@ -618,18 +614,4 @@ pub async fn get_users_in_tournament(
         }
     }
     Ok(out_things)
-}
-
-#[cfg(test)]
-mod password_tests {
-    use super::password_matches;
-
-    #[test]
-    fn only_the_right_password_matches() {
-        let hashed = bcrypt::hash("right password", 4).unwrap();
-        assert!(password_matches("right password", &hashed));
-        assert!(!password_matches("wrong password", &hashed));
-        assert!(!password_matches("", &hashed));
-        assert!(!password_matches("right password", "not a hash"));
-    }
 }

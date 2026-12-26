@@ -19,6 +19,8 @@ reqwest = { version = "0.12.3", default-features = false, features = ["rustls-tl
 dotenvy = "0.15"
 tokio = { version = "1.36.0", features = ["sync", "time"] }
 rocket_okapi = "0.8.0"
+argon2 = { version = "0.5", features = ["std"] }
+# Only for passwords from before Argon2
 bcrypt = "0.15.1"
 rand = "0.8.4"
 rocket = { version = "0.5.0", features = ["secrets"] }

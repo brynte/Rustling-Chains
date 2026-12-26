@@ -17,7 +17,6 @@ api = { path = "api" }
 rocket = "0.5.0"
 service = {path = "service" }
 migration = { path = "migration" }
-bcrypt = "0.15.1"
 chrono = "0.4.37"
 
 
@@ -41,3 +40,9 @@ name = "mock"
 inherits = "release"
 debug = true
 debug-assertions = true
+
+# Too slow to log in with otherwise
+[profile.dev.package.argon2]
+opt-level = 3
+[profile.dev.package.blake2]
+opt-level = 3

@@ -1,4 +1,3 @@
-use bcrypt::{hash, DEFAULT_COST};
 use entity::prelude::*;
 use entity::sea_orm_active_enums::{CompetitionStatus, FantasyTournamentInvitationStatus};
 use entity::*;
@@ -266,7 +265,7 @@ pub async fn update_password(
     user_id: i32,
     new_password: String,
 ) -> Result<(), GenericError> {
-    let hashed_password = hash(new_password, DEFAULT_COST).expect("hashing should work");
+    let hashed_password = crate::password::hash(&new_password).await?;
     let mut user = UserAuthentication::find_by_id(user_id)
         .one(db)
         .await

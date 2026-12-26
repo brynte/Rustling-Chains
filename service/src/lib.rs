@@ -26,6 +26,7 @@ pub mod mail;
 pub mod mutation;
 pub mod notify;
 pub mod parts;
+pub mod password;
 pub mod placeholder;
 pub mod pool;
 pub mod portraits;

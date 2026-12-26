@@ -1,4 +1,3 @@
-use bcrypt::{hash, DEFAULT_COST};
 use log::error;
 use rocket::http::CookieJar;
 use rocket::warn;
@@ -46,7 +45,7 @@ impl UserLogin {
                     .unwrap_or_else(|| GenericError::UnknownError("Unable to insert user into database"))
             })?
             .last_insert_id;
-        let hashed_password = hash(&self.password, DEFAULT_COST).expect("hashing should work");
+        let hashed_password = crate::password::hash(&self.password).await?;
         let authentication = self.active_authentication(hashed_password, user_id);
         UserAuthentication::insert(authentication)
             .exec(&txn)

@@ -5,7 +5,6 @@ use crate::dto::{CompetitionInfo, CompetitionLevel, Division, FantasyPick, Invit
 use crate::error::GenericError;
 use crate::parts;
 use crate::query::get_fantasy_tournament_model;
-use bcrypt::{hash, DEFAULT_COST};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use entity::sea_orm_active_enums::{
     CompetitionStatus as DbCompetitionStatus, FantasyTournamentInvitationStatus,
@@ -454,7 +453,7 @@ pub async fn create_user(db: &DatabaseConnection, new: NewUser) -> Result<()> {
     let name = checked_name(&new.username)?;
     let email = checked_email(&new.email)?;
     check_password(&new.password)?;
-    let hashed_password = hash(&new.password, DEFAULT_COST).expect("hashing should work");
+    let hashed_password = crate::password::hash(&new.password).await?;
     let txn = begin(db).await?;
     let user_id = user::Entity::insert(user::ActiveModel {
         id: NotSet,

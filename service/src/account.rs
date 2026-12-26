@@ -53,11 +53,12 @@ async fn require_password(db: &impl ConnectionTrait, user_id: i32, password: &st
         .one(db)
         .await
         .map_err(db_error)?;
-    if stored.is_some_and(|s| crate::query::password_matches(password, &s.hashed_password)) {
-        Ok(())
-    } else {
-        Err(GenericError::NotPermitted("The current password is wrong"))
+    if let Some(s) = stored {
+        if crate::password::matches(password, &s.hashed_password).await {
+            return Ok(());
+        }
     }
+    Err(GenericError::NotPermitted("The current password is wrong"))
 }
 
 /// Whoever controls the address can take over the account, so changing it takes

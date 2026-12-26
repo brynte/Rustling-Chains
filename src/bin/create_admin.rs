@@ -21,7 +21,9 @@ async fn main() {
         password.len() >= 12,
         "the password must be at least 12 characters"
     );
-    let hashed_password = bcrypt::hash(password, bcrypt::DEFAULT_COST).expect("hashing should work");
+    let hashed_password = service::password::hash(password)
+        .await
+        .expect("hashing should work");
 
     let db = api::get_db().await;
     migration::Migrator::up(&db, None)
