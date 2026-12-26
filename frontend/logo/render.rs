@@ -333,11 +333,16 @@ fn basket(small: bool, disc: &Disc) -> Vec<Wire> {
 }
 
 const GROUND: V = V(27.0, 46.0, 38.0);
-/// In light and in shade.
-const STEEL: [V; 2] = [V(240.0, 229.0, 204.0), V(168.0, 170.0, 152.0)];
+/// Steel that has been outdoors, in light and in shade: still fairly bright, dull
+/// grey, dark with oxide, and brown where it is about to rust.
+const STEEL: [[V; 2]; 4] = [
+    [V(201.0, 203.0, 196.0), V(137.0, 143.0, 139.0)],
+    [V(168.0, 171.0, 165.0), V(112.0, 118.0, 115.0)],
+    [V(134.0, 134.0, 127.0), V(90.0, 93.0, 89.0)],
+    [V(158.0, 128.0, 97.0), V(108.0, 84.0, 63.0)],
+];
 /// The top, the rim, the side in shade, and the shine of the plastic.
 const DISC: [V; 4] = [V(126.0, 217.0, 194.0), V(101.0, 197.0, 175.0), V(54.0, 134.0, 122.0), V(205.0, 245.0, 230.0)];
-const STEEL_BEHIND: V = V(104.0, 121.0, 109.0);
 /// From fresh to old rust: ochre, orange, red and brown.
 const RUST: [[V; 2]; 4] = [
     [V(233.0, 165.0, 69.0), V(184.0, 112.0, 42.0)],
@@ -346,7 +351,15 @@ const RUST: [[V; 2]; 4] = [
     [V(122.0, 56.0, 36.0), V(84.0, 40.0, 30.0)],
 ];
 
-/// How old the rust is at a spot, as a step in RUST.
+/// The basket and the rack rust more slowly than the chains, in browner colours.
+const BROWN: [[V; 2]; 4] = [
+    [V(186.0, 124.0, 74.0), V(132.0, 84.0, 50.0)],
+    [V(166.0, 92.0, 52.0), V(116.0, 62.0, 38.0)],
+    [V(134.0, 68.0, 42.0), V(92.0, 47.0, 32.0)],
+    [V(100.0, 56.0, 40.0), V(70.0, 41.0, 32.0)],
+];
+
+/// How old the rust is at a spot, as a step in RUST or BROWN.
 fn age(w: &Wire, p: V, small: bool) -> usize {
     // In patches, and different from link to link
     let own = if w.kind == Kind::Rust { (w.seed - 0.5) * 0.42 } else { 0.0 };
@@ -355,13 +368,24 @@ fn age(w: &Wire, p: V, small: bool) -> usize {
     if x < 0.36 { 0 } else if x < 0.53 { 1 } else if x < 0.67 { 2 } else { 3 }
 }
 
-fn rusty(w: &Wire, p: V) -> bool {
+/// Above 0 there is rust, and just below it the steel is stained.
+fn rust(w: &Wire, p: V) -> f32 {
     match w.kind {
         // A link is mostly one or the other, and some are half of each
-        Kind::Rust => noise(p * 2.2 + V(w.seed * 31.0, 0.0, 0.0)) * 0.5 + w.worn > 0.75,
-        Kind::Steel => noise(p * 1.5 + V(2.0, 5.0, 3.0)) > 0.60,
-        Kind::Pole => false,
+        Kind::Rust => noise(p * 2.2 + V(w.seed * 31.0, 0.0, 0.0)) * 0.5 + w.worn - 0.75,
+        Kind::Steel => noise(p * 1.5 + V(2.0, 5.0, 3.0)) - 0.60,
+        // Only stains, from the water that runs down from the chains
+        Kind::Pole => noise(V(p.0 * 2.4, p.1 * 0.75, p.2 * 2.4) + V(7.0, 1.0, 4.0)).min(0.73) - 0.74,
     }
+}
+
+/// How oxidised the steel is at a spot, as a step in STEEL.
+fn oxide(w: &Wire, p: V, small: bool) -> usize {
+    if rust(w, p) > -0.09 { return 3; }
+    let own = if w.kind == Kind::Rust { (w.seed - 0.5) * 0.3 } else { 0.0 };
+    let q = p * if small { 0.9 } else { 1.7 } + V(3.0, 11.0, w.seed * 17.0);
+    let x = noise(q) * 0.65 + noise(q * 2.7) * 0.35 + own;
+    if x < 0.42 { 0 } else if x < 0.60 { 1 } else { 2 }
 }
 
 /// The colour of a spot: one of the inks, or the ground where it is in shadow.
@@ -397,11 +421,12 @@ fn ink(scene: &Scene, disc: &Disc, eye: V, d: V, small: bool) -> V {
         if far < 0.7 && !small && w.kind != Kind::Pole { tone = tone.min(0.1); }
     }
     let shade = usize::from(tone < 0.2);
-    match (rusty(w, p), p.2 < -0.45) {
-        (true, false) => RUST[age(w, p, small)][shade],
-        (true, true) => RUST[age(w, p, small)][1].mix(GROUND, 0.38),
-        (false, false) => STEEL[shade],
-        (false, true) => STEEL_BEHIND,
+    let old = if w.kind == Kind::Rust { &RUST } else { &BROWN }[age(w, p, small)];
+    match (rust(w, p) > 0.0, p.2 < -0.45) {
+        (true, false) => old[shade],
+        (true, true) => old[1].mix(GROUND, 0.38),
+        (false, false) => STEEL[oxide(w, p, small)][shade],
+        (false, true) => STEEL[oxide(w, p, small)][1].mix(GROUND, 0.30),
     }
 }
 
