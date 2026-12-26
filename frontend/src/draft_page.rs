@@ -846,7 +846,7 @@ impl DraftPage {
         if free > LISTED {
             widgets::muted(
                 ui,
-                &format!("The {LISTED} best are shown. Search to find others."),
+                &format!("The first {LISTED} are shown. Search to find others."),
             );
         }
     }

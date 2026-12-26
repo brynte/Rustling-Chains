@@ -24,6 +24,8 @@ enum By {
     #[default]
     Rating,
     Name,
+    /// The lowest first: those who have been members the longest
+    Number,
     /// The place in a list
     List(String),
 }
@@ -37,6 +39,7 @@ impl By {
         match self {
             Self::Rating => "Rating".to_owned(),
             Self::Name => "Name".to_owned(),
+            Self::Number => "PDGA number".to_owned(),
             Self::List(list) => match season(list) {
                 Some(year) => format!("DGPT standings {year}"),
                 None => LISTS
@@ -75,6 +78,7 @@ impl PlayerOrder {
                         };
                         choice(ui, By::Rating);
                         choice(ui, By::Name);
+                        choice(ui, By::Number);
                         for list in lists(players) {
                             choice(ui, By::List(list));
                         }
@@ -109,6 +113,7 @@ impl PlayerOrder {
         match &self.by {
             By::Rating => {}
             By::Name => players.sort_by_cached_key(|p| p.name.to_lowercase()),
+            By::Number => players.sort_by_key(|p| p.pdga_number),
             // Whoever is not in the list comes last, still by rating
             By::List(list) => players.sort_by(|a, b| match (a.places.get(list), b.places.get(list)) {
                 (Some(a), Some(b)) => a.cmp(b),
@@ -127,6 +132,8 @@ impl PlayerOrder {
                 Some(place) => format!("#{place} · {}", p.about()),
                 None => format!("Not ranked · {}", p.about()),
             },
+            // First, as the line can be cut
+            By::Number => format!("PDGA {} · {}", p.pdga_number, p.about_without_number()),
             _ => p.about(),
         }
     }
@@ -182,6 +189,14 @@ mod tests {
         assert_eq!(names(&order), "CbAD");
         order.by = By::Name;
         assert_eq!(names(&order), "AbCD");
+        order.by = By::Number;
+        let mut numbered = all.clone();
+        for (p, number) in numbered.iter_mut().zip([400, 30, 2000, 1]) {
+            p.pdga_number = number;
+        }
+        let numbers: Vec<_> = order.sorted(&numbered).iter().map(|p| p.pdga_number).collect();
+        assert_eq!(numbers, [1, 30, 400, 2000]);
+        assert_eq!(order.about(&numbered[0]), "PDGA 400 · MPO · US");
         order.by = By::List("dgr".into());
         assert_eq!(names(&order), "ACbD");
         assert!(order.about(&all[0]).starts_with("#2 · "));

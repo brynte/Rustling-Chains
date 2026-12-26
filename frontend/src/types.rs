@@ -928,6 +928,10 @@ pub struct PoolPlayer {
 
 impl PoolPlayer {
     pub fn about(&self) -> String {
+        format!("{} · PDGA {}", self.about_without_number(), self.pdga_number)
+    }
+
+    pub fn about_without_number(&self) -> String {
         let rating = self.rating.map_or(String::new(), |r| format!(" · Rating {r}"));
         let registered = match (self.registered, self.lists) {
             (_, 0) => String::new(),
@@ -936,11 +940,7 @@ impl PoolPlayer {
             (n, of) => format!(" · Registered for {n} of {of}"),
         };
         let from = self.country.as_ref().map_or(String::new(), |c| format!(" · {c}"));
-        format!(
-            "{}{rating}{from}{registered} · PDGA {}",
-            self.division.label(),
-            self.pdga_number
-        )
+        format!("{}{rating}{from}{registered}", self.division.label())
     }
 
     /// Whether the name or number has all of the words, given in lower case.
