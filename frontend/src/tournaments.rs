@@ -44,6 +44,15 @@ impl TournamentsPage {
             self.status.reload(cx.api.get(STATUS));
         }
 
+        let new = (cx.forum > 0).then(|| {
+            RichText::new(format!("{} new", cx.forum))
+                .small()
+                .color(theme::accent())
+        });
+        let about = "Talk to everyone at Rustling Chains";
+        if widgets::row(ui, "Bulletin board", about, new).clicked() {
+            *cx.go = Some(Route::Forum);
+        }
         ui.horizontal_wrapped(|ui| {
             ui.heading("Tournaments");
             if ui.add(widgets::primary_button("New tournament")).clicked() {

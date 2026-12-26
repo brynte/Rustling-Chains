@@ -3,6 +3,7 @@
 //! who want that.
 
 use crate::admin::db_error;
+use crate::broadcast::Broadcast;
 use crate::error::GenericError;
 use crate::exchange_windows::see_which_users_can_exchange;
 use crate::get_competitions_in_fantasy_tournament;
@@ -382,6 +383,10 @@ pub struct Notification {
 #[derive(Serialize, JsonSchema)]
 pub struct Inbox {
     unread: u64,
+    /// New posts and answers on the bulletin board
+    forum: i64,
+    /// From the admins, to pop up
+    message: Option<Broadcast>,
     /// The latest first
     items: Vec<Notification>,
 }
@@ -411,7 +416,13 @@ pub async fn inbox(db: &DatabaseConnection, user_id: i32) -> Result<Inbox> {
             read: n.read,
         })
         .collect();
-    Ok(Inbox { unread, items })
+    let forum = crate::forum::unseen(db, user_id).await?;
+    Ok(Inbox {
+        unread,
+        forum,
+        message: crate::broadcast::waiting(db, user_id).await?,
+        items,
+    })
 }
 
 /// Up to the latest one that the user has seen.

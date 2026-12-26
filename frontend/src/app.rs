@@ -6,9 +6,12 @@ use crate::admin_tournament::AdminTournamentPage;
 use crate::api::{segment, Api, Load, Submit};
 use crate::background::Background;
 use crate::bids_page::BidsPage;
+use crate::broadcast::Popup;
 use crate::chat_page::ChatPage;
 use crate::details::Details;
 use crate::draft_page::DraftPage;
+use crate::forum::ForumPage;
+use crate::forum_post::ForumPostPage;
 use crate::links;
 use crate::login_form::{self, Mode, Sent};
 use crate::notifications::{NotificationsPage, INBOX};
@@ -52,6 +55,8 @@ enum Page {
     Chat(ChatPage),
     Report(ReportPage),
     Player(PlayerPage),
+    Forum(ForumPage),
+    ForumPost(ForumPostPage),
     Account(AccountPage),
     Notifications(NotificationsPage),
     Admin(AdminPage),
@@ -73,6 +78,7 @@ pub struct App {
     invited: bool,
     route: Route,
     page: Option<Page>,
+    popup: Popup,
     /// The pages of a tournament are shown as other participants see them.
     plain: bool,
     toasts: Toasts,
@@ -104,6 +110,7 @@ impl App {
             invited: false,
             route: Route::parse(&current_hash()),
             page: None,
+            popup: Popup::default(),
             plain: false,
             toasts: Toasts::default(),
             background: Background::default(),
@@ -284,7 +291,10 @@ impl App {
                     }
                 }
                 // A phone has no room for all of it beside the buttons.
+                // There the board is found on the start page.
+                let board = ui.ctx().content_rect().width() > 600.0;
                 let buttons = if me.admin && !self.plain { 245.0 } else { 165.0 };
+                let buttons = if board { buttons + 95.0 } else { buttons };
                 let room = ui.available_width() - buttons;
                 if room > 40.0 {
                     let logo = egui::Image::new(egui::include_image!("../favicon.png"))
@@ -318,6 +328,17 @@ impl App {
                     };
                     if ui.add(bell).on_hover_text("Notifications").clicked() {
                         *go = Some(Route::Notifications);
+                    }
+                    if board {
+                        let new = self.inbox.as_ref().and_then(|i| i.ok()).map_or(0, |i| i.forum);
+                        let button = if new > 0 {
+                            crate::widgets::primary_button(&format!("Board {new}"))
+                        } else {
+                            egui::Button::new("Board")
+                        };
+                        if ui.add(button).on_hover_text("Bulletin board").clicked() {
+                            *go = Some(Route::Forum);
+                        }
                     }
                 });
             });
@@ -356,6 +377,7 @@ impl eframe::App for App {
         }
         let Some(me) = self.logged_in(ui) else {
             self.inbox = None;
+            self.popup = Popup::default();
             if matches!(self.session, Session::LoggedOut) {
                 self.background = Background::default();
             }
@@ -432,10 +454,13 @@ impl eframe::App for App {
             toasts: &mut self.toasts,
             background: &mut self.background,
             details: &self.details,
+            forum: self.inbox.as_ref().and_then(|i| i.ok()).map_or(0, |i| i.forum),
         };
         let route = self.route;
         let email = &mut self.email;
         let page = self.page.get_or_insert_with(|| match route {
+            Route::Forum => Page::Forum(ForumPage::new(ui, &cx)),
+            Route::ForumPost(id) => Page::ForumPost(ForumPostPage::new(ui, &cx, id)),
             Route::Account => Page::Account(AccountPage::default()),
             Route::Notifications => Page::Notifications(NotificationsPage::new(&cx)),
             Route::Admin => Page::Admin(AdminPage::new(&cx)),
@@ -486,6 +511,8 @@ impl eframe::App for App {
                                 ui.add_space(6.0);
                                 match page {
                                     _ if me.email.is_none() => email.first(ui, &mut cx),
+                                    Page::Forum(p) => p.show(ui, &mut cx),
+                                    Page::ForumPost(p) => p.show(ui, &mut cx),
                                     Page::Account(p) => p.show(ui, &mut cx),
                                     Page::Notifications(p) => p.show(ui, &mut cx),
                                     Page::Admin(p) => p.show(ui, &mut cx),
@@ -510,6 +537,14 @@ impl eframe::App for App {
                     });
                 });
         });
+        let message = self
+            .inbox
+            .as_ref()
+            .and_then(|i| i.ok())
+            .and_then(|i| i.message.as_ref());
+        if self.popup.show(ui.ctx(), &self.api, message) {
+            ask = ask.or(Some(Ask::ReloadInbox));
+        }
         self.toasts.show(ui.ctx(), strip);
         links::finish();
         match ask {

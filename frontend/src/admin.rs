@@ -2,6 +2,7 @@
 
 use crate::admin_dialog::{Dialog, Editor};
 use crate::api::Load;
+use crate::broadcast::BroadcastAdmin;
 use crate::list_admin::ListAdmin;
 use crate::route::Route;
 use crate::theme;
@@ -17,6 +18,7 @@ enum Tab {
     Tournaments,
     Competitions,
     Lists,
+    Messages,
 }
 
 pub struct AdminPage {
@@ -25,6 +27,7 @@ pub struct AdminPage {
     search: String,
     editor: Editor,
     lists: ListAdmin,
+    messages: BroadcastAdmin,
 }
 
 impl AdminPage {
@@ -35,6 +38,7 @@ impl AdminPage {
             search: String::new(),
             editor: Editor::default(),
             lists: ListAdmin::new(cx),
+            messages: BroadcastAdmin::new(cx),
         }
     }
 
@@ -48,6 +52,7 @@ impl AdminPage {
         let tab = &mut self.tab;
         let search = &mut self.search;
         let lists = &mut self.lists;
+        let messages = &mut self.messages;
         let mut changed = false;
         widgets::loaded(ui, &self.overview, |ui, all| {
             ui.horizontal_wrapped(|ui| {
@@ -59,7 +64,11 @@ impl AdminPage {
                     ui.selectable_value(tab, one, format!("{name} ({count})"));
                 }
                 ui.selectable_value(tab, Tab::Lists, "Competition lists");
+                ui.selectable_value(tab, Tab::Messages, "Messages");
             });
+            if *tab == Tab::Messages {
+                return messages.show(ui, cx);
+            }
             ui.horizontal_wrapped(|ui| {
                 ui.add(widgets::field(search).hint_text("Search").desired_width(200.0));
                 if *tab == Tab::Users && ui.add(widgets::primary_button("New user")).clicked() {
@@ -69,6 +78,7 @@ impl AdminPage {
             let wanted = search.trim().to_lowercase();
             let hit = |texts: &[&str]| texts.iter().any(|t| t.to_lowercase().contains(&wanted));
             match tab {
+                Tab::Messages => {}
                 Tab::Lists => lists.show(ui, cx, &wanted),
                 Tab::Users => {
                     for u in &all.users {

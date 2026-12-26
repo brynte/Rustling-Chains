@@ -34,6 +34,8 @@ pub struct Cx<'a> {
     pub toasts: &'a mut Toasts,
     pub background: &'a mut Background,
     pub details: &'a Details,
+    /// How much is new on the bulletin board.
+    pub forum: i64,
 }
 
 impl<'a> Cx<'a> {

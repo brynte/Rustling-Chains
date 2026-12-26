@@ -34,6 +34,9 @@ pub enum Route {
         tournament: i32,
         player: i32,
     },
+    /// The bulletin board.
+    Forum,
+    ForumPost(i32),
     Account,
     Notifications,
     Admin,
@@ -86,6 +89,8 @@ impl Route {
                     competition,
                 })
             }
+            ["board"] => Some(Self::Forum),
+            ["board", p] => id(p).map(Self::ForumPost),
             ["account"] => Some(Self::Account),
             ["notifications"] => Some(Self::Notifications),
             ["admin"] => Some(Self::Admin),
@@ -119,6 +124,8 @@ impl Route {
             } => {
                 format!("#/tournament/{tournament}/competition/{competition}")
             }
+            Self::Forum => "#/board".into(),
+            Self::ForumPost(p) => format!("#/board/{p}"),
             Self::Account => "#/account".into(),
             Self::Notifications => "#/notifications".into(),
             Self::Admin => "#/admin".into(),
@@ -130,7 +137,13 @@ impl Route {
     pub fn in_tournament(self) -> bool {
         !matches!(
             self,
-            Self::Tournaments | Self::Account | Self::Notifications | Self::Admin | Self::AdminTournament(_)
+            Self::Tournaments
+                | Self::Forum
+                | Self::ForumPost(_)
+                | Self::Account
+                | Self::Notifications
+                | Self::Admin
+                | Self::AdminTournament(_)
         )
     }
 
@@ -138,9 +151,10 @@ impl Route {
     pub fn parent(self) -> Option<Self> {
         match self {
             Self::Tournaments => None,
-            Self::Tournament(_) | Self::Account | Self::Notifications | Self::Admin => {
+            Self::Tournament(_) | Self::Forum | Self::Account | Self::Notifications | Self::Admin => {
                 Some(Self::Tournaments)
             }
+            Self::ForumPost(_) => Some(Self::Forum),
             Self::AdminTournament(_) => Some(Self::Admin),
             Self::Practice(tournament) => Some(Self::Draft(tournament)),
             Self::Draft(tournament)
@@ -185,6 +199,8 @@ mod tests {
             },
             Route::Account,
             Route::Notifications,
+            Route::Forum,
+            Route::ForumPost(3),
             Route::Draft(3),
             Route::Rules(3),
             Route::Season(3),

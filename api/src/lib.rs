@@ -16,8 +16,10 @@ use sea_orm::{ConnectOptions, Database, DatabaseConnection};
 use account::*;
 use admin::*;
 use authenticate::*;
+use broadcast::*;
 use competition_list::*;
 use draft::*;
+use forum::*;
 use invitation::*;
 use league::*;
 use live::*;
@@ -35,8 +37,10 @@ use settings::*;
 pub mod account;
 pub mod admin;
 pub mod authenticate;
+pub mod broadcast;
 pub mod competition_list;
 pub mod draft;
+pub mod forum;
 pub mod invitation;
 pub mod league;
 pub mod live;
@@ -162,6 +166,21 @@ pub fn routes() -> Vec<Route> {
         get_chat,
         write_chat,
         remove_chat,
+        admin_broadcasts,
+        admin_send_broadcast,
+        admin_remove_broadcast,
+        close_broadcast,
+        forum_posts,
+        write_forum_post,
+        forum_thread,
+        write_forum_comment,
+        edit_forum_post,
+        edit_forum_comment,
+        remove_forum_post,
+        remove_forum_comment,
+        vote_forum_post,
+        vote_forum_comment,
+        moderate_forum_post,
         get_profile,
         get_career,
         my_calendar,

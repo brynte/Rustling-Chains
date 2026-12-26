@@ -989,6 +989,10 @@ pub struct Notification {
 #[derive(Debug, Deserialize)]
 pub struct Inbox {
     pub unread: u64,
+    /// New posts and answers on the bulletin board.
+    pub forum: i64,
+    /// From the admins, to pop up.
+    pub message: Option<crate::broadcast::Broadcast>,
     /// The latest first.
     pub items: Vec<Notification>,
 }
