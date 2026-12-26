@@ -146,7 +146,7 @@ impl ComputersPage {
         widgets::muted(
             ui,
             "Between two days the computer drafts for you, first from your own list, chooses a captain if \
-             yours does not play, fills empty places in your roster and plays the side games. It does not \
+             yours does not play, fills empty places in your roster and plays the side games. Where free players are won by bids, it bids with your money. It does not \
              answer offers of trades, and you can still play yourself.",
         );
         let path = format!("/fantasy-tournament/{}/autopilot", self.id);

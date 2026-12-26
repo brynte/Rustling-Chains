@@ -34,6 +34,9 @@ type Result<T> = std::result::Result<T, GenericError>;
 const MOST: usize = 20;
 /// So long before a competition it chooses in the side games.
 const DAYS_BEFORE: u64 = 1;
+/// Some are lost to others.
+const BIDS_FOR_EACH: usize = 2;
+const MOST_BIDS: usize = 24;
 
 /// Both days are included.
 #[derive(Serialize, Deserialize, JsonSchema, Debug, Clone, Copy, PartialEq)]
@@ -383,36 +386,50 @@ async fn captain(
     lineup::choose(db, id, user, lineup::Choice { captain, joker }).await
 }
 
-/// The best free player that there is room for.
+/// The best free player that there is room for. `bid_on` are those it bids for
+/// already: for each empty slot there is room for two of them.
 async fn best_free(
     db: &impl ConnectionTrait,
     t: &fantasy_tournament::Model,
     user: i32,
     pool: &[PoolPlayer],
-) -> Result<Option<(i32, f32)>> {
+    bid_on: &[(i32, Division)],
+) -> Result<Option<(i32, Division, f32)>> {
     let empty = missing(db, t, user).await?;
     let own = picks_of(db, t.id, user).await?;
     let divisions = crate::divisions::of_tournaments(db, vec![t.id]).await?;
+    let bids_in = |d: Option<Division>| bid_on.iter().filter(|b| d.map_or(true, |d| d == b.1)).count();
     let has = |d: Division| {
-        own.iter()
-            .filter(|p| Division::from(p.division.clone()) == d)
-            .count()
+        let picks = own.iter().filter(|p| Division::from(p.division.clone()) == d);
+        picks.count() + bids_in(Some(d))
+    };
+    let room = |d: Division| {
+        empty.iter().any(|m| {
+            let bids = bids_in(m.division);
+            m.division.map_or(true, |m| m == d) && (bids == 0 || bids < BIDS_FOR_EACH * m.empty as usize)
+        })
     };
     let fewest = divisions.iter().map(|d| has(*d)).min().unwrap_or(0);
     let mut all: Vec<_> = values(pool)
         .into_iter()
-        .filter(|((_, d), _)| {
-            divisions.contains(d) && empty.iter().any(|m| m.division.map_or(true, |m| m == *d))
-        })
-        .map(|((p, d), v)| (p, v * 0.5_f32.powi((has(d) - fewest) as i32)))
+        .filter(|((p, d), _)| divisions.contains(d) && room(*d) && !bid_on.iter().any(|b| b.0 == *p))
+        .map(|((p, d), v)| (p, d, v * 0.5_f32.powi((has(d) - fewest) as i32), v))
         .collect();
-    all.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
-    for (player, value) in all {
+    all.sort_by(|a, b| b.2.total_cmp(&a.2).then(a.0.cmp(&b.0)));
+    for (player, division, _, value) in all {
         if owner_of(db, t.id, player).await?.is_none() {
-            return Ok(Some((player, value)));
+            return Ok(Some((player, division, value)));
         }
     }
     Ok(None)
+}
+
+/// A share of the money for each empty slot, but never most of it. `luck` is
+/// around 1, so that not all computers bid the same.
+fn amount(left: i32, empty: i32, value: f32, luck: f32) -> i32 {
+    let left = left.max(0) as f32;
+    let share = left * 0.9 / empty.max(1) as f32;
+    (share * value * luck).min(left * 0.35) as i32
 }
 
 /// Empty slots, as others could fill them now: by a trading window or by bids.
@@ -439,7 +456,7 @@ async fn fill(
         if !may.iter().any(|u| u.user.id == user) {
             return Ok(());
         }
-        if let Some((player, _)) = best_free(db, t, user, pool).await? {
+        if let Some((player, ..)) = best_free(db, t, user, pool, &[]).await? {
             let txn = begin(db).await?;
             deals::give(&txn, t, user, player, None).await?;
             commit(txn).await?;
@@ -450,21 +467,28 @@ async fn fill(
         .filter(bid::Column::FantasyTournamentId.eq(t.id))
         .filter(bid::Column::UserId.eq(user))
         .filter(bid::Column::Status.eq("open"))
-        .one(db)
+        .all(db)
         .await
         .map_err(db_error)?;
-    // One at a time
-    if open.is_some() {
-        return Ok(());
-    }
-    if let Some((player, value)) = best_free(db, t, user, pool).await? {
-        let left = bids::left(db, t.id, bidding, user).await?;
+    let division = |player: i32| pool.iter().find(|p| p.pdga_number == player).map(|p| p.division);
+    let mut bid_on: Vec<(i32, Division)> = open
+        .iter()
+        .filter_map(|b| Some((b.pdga_number, division(b.pdga_number)?)))
+        .collect();
+    let empty: i32 = missing(db, t, user).await?.iter().map(|m| m.empty).sum();
+    let left = bids::left(db, t.id, bidding, user).await?;
+    while bid_on.len() < MOST_BIDS {
+        let Some((player, division, value)) = best_free(db, t, user, pool, &bid_on).await? else {
+            break;
+        };
+        let luck = rand::thread_rng().gen_range(0.7..1.3);
         let new = bids::NewBid {
             pdga_number: player,
-            amount: (left as f32 * 0.3 * value.min(1.0)) as i32,
+            amount: amount(left, empty, value, luck),
             drops: None,
         };
         bids::place(db, t.id, user, new).await?;
+        bid_on.push((player, division));
     }
     Ok(())
 }
@@ -627,6 +651,16 @@ pub(crate) fn decide(d: &mut Draft, users: &[i32], wishes: &[i32], pool: &[Candi
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_it_bids() {
+        assert_eq!(amount(100, 1, 1.0, 1.0), 35);
+        assert_eq!(amount(100, 9, 1.0, 1.0), 10);
+        assert_eq!(amount(100, 9, 0.5, 1.0), 5);
+        assert_eq!(amount(0, 2, 1.0, 1.3), 0);
+        // What was won for too much never makes it negative
+        assert_eq!(amount(-5, 2, 1.0, 1.3), 0);
+    }
 
     #[test]
     fn what_players_are_worth() {
