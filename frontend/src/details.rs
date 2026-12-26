@@ -3,6 +3,7 @@
 
 use crate::api::{Api, Load};
 use crate::league::{Coming, Profile};
+use crate::links;
 use crate::portrait::portrait;
 use crate::route::Route;
 use crate::theme;
@@ -41,6 +42,8 @@ pub struct Summary {
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Event {
+    /// At the PDGA
+    pub id: Option<i32>,
     pub name: String,
     pub date: NaiveDate,
     pub place: Option<i32>,
@@ -104,7 +107,7 @@ impl Details {
                 });
             }
             Some(Err(_)) => widgets::muted(ui, "The statistics could not be fetched just now."),
-            Some(Ok(c)) => career(ui, c),
+            Some(Ok(c)) => career(ui, c, player),
         }
     }
 }
@@ -142,7 +145,7 @@ impl Who<'_> {
         } else {
             "⏵"
         };
-        ui.label(RichText::new(arrow).color(theme::MUTED)).rect.right()
+        ui.label(RichText::new(arrow).color(theme::muted())).rect.right()
     }
 
     /// After the row has been drawn: a click on it, up to `right`, opens the box.
@@ -188,10 +191,9 @@ impl Who<'_> {
                 tournament: self.tournament,
                 player: self.player,
             };
-            ui.add(egui::Hyperlink::from_label_and_url(
-                "More about the player",
-                route.hash(),
-            ));
+            if links::page(ui, "More about the player", route) {
+                ui.ctx().open_url(egui::OpenUrl::same_tab(route.hash()));
+            }
         }
     }
 }
@@ -204,9 +206,9 @@ pub fn coming(ui: &mut Ui, all: &[Coming]) {
     }
     for c in all.iter().take(COMING) {
         let (text, color) = match c.registered {
-            Some(true) => ("✔ Registered", theme::UP),
-            Some(false) => ("✖ Not registered", theme::ACCENT),
-            None => ("No list of players yet", theme::MUTED),
+            Some(true) => ("✔ Registered", theme::up()),
+            Some(false) => ("✖ Not registered", theme::accent()),
+            None => ("No list of players yet", theme::muted()),
         };
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
@@ -227,7 +229,7 @@ pub fn compact(ui: &mut Ui) {
 }
 
 fn small(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).size(14.0).color(theme::MUTED));
+    ui.label(RichText::new(text).size(14.0).color(theme::muted()));
 }
 
 fn title(ui: &mut Ui, text: &str) {
@@ -235,7 +237,7 @@ fn title(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).strong().size(15.0));
 }
 
-fn career(ui: &mut Ui, c: &Career) {
+fn career(ui: &mut Ui, c: &Career, player: i32) {
     let last_year = Utc::now().year() - 1;
     if let Some(s) = c.summaries.iter().find(|s| s.year == Some(last_year)) {
         title(ui, &played(s.events, last_year));
@@ -246,7 +248,7 @@ fn career(ui: &mut Ui, c: &Career) {
             .striped(true)
             .show(ui, |ui| {
                 for head in ["", "Events", "Wins", "Top 3", "Top 10", "Avg"] {
-                    ui.label(RichText::new(head).small().color(theme::MUTED));
+                    ui.label(RichText::new(head).small().color(theme::muted()));
                 }
                 ui.end_row();
                 for s in &c.summaries {
@@ -283,17 +285,22 @@ fn career(ui: &mut Ui, c: &Career) {
             let place = e.place.map_or("DNF".to_owned(), |p| format!("#{p}"));
             ui.horizontal_wrapped(|ui| {
                 ui.spacing_mut().item_spacing.x = 6.0;
-                ui.label(RichText::new(place).size(14.0).strong().color(theme::ACCENT));
-                ui.label(RichText::new(&e.name).size(14.0));
+                ui.label(RichText::new(place).size(14.0).strong().color(theme::accent()));
+                let name = RichText::new(&e.name).size(14.0);
+                match e.id {
+                    Some(id) => links::web(ui, name, &format!("https://www.pdga.com/tour/event/{id}")),
+                    None => {
+                        ui.label(name);
+                    }
+                }
                 let about = format!("{} · {}", e.date.format("%-d %b %Y"), e.division);
                 small(ui, &about);
             });
         }
     }
     ui.horizontal_wrapped(|ui| {
-        let mut link = |text: &str, url: &str| {
-            ui.add(egui::Hyperlink::from_label_and_url(text, url).open_in_new_tab(true));
-        };
+        let mut link = |text: &str, url: &str| links::web(ui, text, url);
+        link("PDGA profile", &format!("https://www.pdga.com/player/{player}"));
         if let Some(name) = &c.instagram {
             link("Instagram", &format!("https://www.instagram.com/{name}/"));
         }

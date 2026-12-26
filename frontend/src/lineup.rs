@@ -67,7 +67,7 @@ impl LineupPanel {
                     None => "For the next competition".to_owned(),
                 })
                 .strong()
-                .color(theme::ACCENT),
+                .color(theme::accent()),
             );
             ui.add_enabled_ui(l.locked_for.is_none() && !self.submit.busy(), |ui| {
                 if let Some(percent) = l.rules.captain {

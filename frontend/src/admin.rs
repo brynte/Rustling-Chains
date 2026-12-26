@@ -83,7 +83,7 @@ impl AdminPage {
                         );
                         let badge = u
                             .admin
-                            .then(|| RichText::new("Admin").small().color(theme::ACCENT));
+                            .then(|| RichText::new("Admin").small().color(theme::accent()));
                         if widgets::row(ui, &u.username, &under, badge).clicked() {
                             editor.open(Dialog::user(u));
                         }

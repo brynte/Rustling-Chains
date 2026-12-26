@@ -65,15 +65,15 @@ pub fn change(live: &Live, of: impl Fn(&RecentChange) -> bool) -> Option<RichTex
 fn signed(change: i32) -> RichText {
     if change < 0 {
         // A real minus sign
-        RichText::new(format!("−{}", -change)).color(theme::ERROR_TEXT)
+        RichText::new(format!("−{}", -change)).color(theme::error())
     } else {
-        RichText::new(format!("+{change}")).color(theme::UP)
+        RichText::new(format!("+{change}")).color(theme::up())
     }
 }
 
 pub fn explain(ui: &mut Ui, live: &Live) {
     ui.horizontal_wrapped(|ui| {
-        ui.label(RichText::new("Live").strong().color(theme::UP));
+        ui.label(RichText::new("Live").strong().color(theme::up()));
         widgets::muted(
             ui,
             &format!(
@@ -107,7 +107,7 @@ pub fn latest(ui: &mut Ui, api: &Api, live: &Live, competition: Option<i32>, use
         return;
     }
     ui.add_space(6.0);
-    ui.label(RichText::new("Latest changes").strong().color(theme::ACCENT));
+    ui.label(RichText::new("Latest changes").strong().color(theme::accent()));
     for c in list {
         let who = users
             .iter()

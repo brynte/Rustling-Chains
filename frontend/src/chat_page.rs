@@ -72,10 +72,10 @@ impl ChatPage {
                     for m in &chat.messages {
                         ui.horizontal_wrapped(|ui| {
                             let mine = m.user.id == cx.me;
-                            let color = if mine { theme::ACCENT } else { theme::UP };
+                            let color = if mine { theme::accent() } else { theme::up() };
                             ui.label(RichText::new(&m.user.name).strong().color(color));
                             let at = m.at.with_timezone(&chrono::Local).format("%-d %b %H:%M");
-                            ui.label(RichText::new(at.to_string()).small().color(theme::MUTED));
+                            ui.label(RichText::new(at.to_string()).small().color(theme::muted()));
                             if (mine || control) && ui.small_button("✖").on_hover_text("Remove").clicked() {
                                 remove = Some(m.id);
                             }

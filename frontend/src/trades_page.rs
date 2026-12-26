@@ -91,7 +91,7 @@ impl TradesPage {
         widgets::card(ui, |ui| {
             ui.label(RichText::new(format!("{} to {}", o.from.name, o.to.name)).strong());
             for (who, players) in [(&o.from, &o.gives), (&o.to, &o.wants)] {
-                if let Some(player) = side(ui, cx, who, players) {
+                if let Some(player) = side(ui, cx, self.id, who, players) {
                     *cx.go = Some(Route::Player {
                         tournament: self.id,
                         player,
@@ -106,7 +106,7 @@ impl TradesPage {
             if o.status != "open" {
                 under += &format!(" · {}", o.status);
             }
-            ui.label(RichText::new(under).small().color(theme::MUTED));
+            ui.label(RichText::new(under).small().color(theme::muted()));
             if o.status != "open" {
                 return;
             }
@@ -142,7 +142,7 @@ impl TradesPage {
         let registered = self.registered.ok().and_then(|r| r.as_ref());
         let (mut send, mut cancel) = (false, false);
         widgets::card(ui, |ui| {
-            ui.label(RichText::new("New offer").strong().color(theme::ACCENT));
+            ui.label(RichText::new("New offer").strong().color(theme::accent()));
             if let Some(e) = self.rosters.error() {
                 widgets::error(ui, e);
             }
@@ -191,12 +191,12 @@ impl TradesPage {
 }
 
 /// What one of them gives. Returns the player that is clicked.
-fn side(ui: &mut Ui, cx: &Cx, who: &Named, players: &[Named]) -> Option<i32> {
+fn side(ui: &mut Ui, cx: &Cx, tournament: i32, who: &Named, players: &[Named]) -> Option<i32> {
     let mut clicked = None;
     ui.horizontal_wrapped(|ui| {
         widgets::muted(ui, &format!("{} gives", who.name));
         for p in players {
-            if widgets::player(ui, cx.api, p.id, &p.name) {
+            if widgets::player(ui, cx.api, tournament, p.id, &p.name) {
                 clicked = Some(p.id);
             }
         }

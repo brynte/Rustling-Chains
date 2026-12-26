@@ -108,7 +108,7 @@ impl BidsPage {
                         ui.label(
                             RichText::new(b.amount.to_string())
                                 .size(18.0)
-                                .color(theme::ACCENT),
+                                .color(theme::accent()),
                         );
                         ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                             ui.spacing_mut().item_spacing.y = 1.0;
@@ -134,7 +134,7 @@ impl BidsPage {
             widgets::muted(ui, "Nothing yet. Then everyone's bids are shown here.");
         }
         for b in &bids.decided {
-            if decided(ui, cx, b) {
+            if decided(ui, cx, self.id, b) {
                 *cx.go = Some(Route::Player {
                     tournament: self.id,
                     player: b.player.id,
@@ -186,7 +186,7 @@ impl BidsPage {
         for p in hits.by_ref().take(LISTED) {
             let mark = registered.map_or("", |r| r.mark(p.pdga_number, Some(p.division)));
             let under = format!("{}{mark}", p.about());
-            let bid = RichText::new("Bid").color(theme::ACCENT).strong();
+            let bid = RichText::new("Bid").color(theme::accent()).strong();
             if widgets::player_row(ui, cx.api, p.pdga_number, &p.name, &under, Some(bid)).clicked() {
                 self.new = Some(New {
                     player: p.clone(),
@@ -271,7 +271,7 @@ impl BidsPage {
 
 fn head(ui: &mut Ui, bids: &Bids, left: i32) {
     egui::Frame::new()
-        .fill(theme::INFO)
+        .fill(theme::info())
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -294,11 +294,11 @@ fn head(ui: &mut Ui, bids: &Bids, left: i32) {
 }
 
 /// True when the player is clicked.
-fn decided(ui: &mut Ui, cx: &Cx, b: &Bid) -> bool {
+fn decided(ui: &mut Ui, cx: &Cx, tournament: i32, b: &Bid) -> bool {
     let won = b.status == "won";
     let mut clicked = false;
     ui.horizontal_wrapped(|ui| {
-        clicked = widgets::player(ui, cx.api, b.player.id, &b.player.name);
+        clicked = widgets::player(ui, cx.api, tournament, b.player.id, &b.player.name);
         let mut text = if won {
             format!("to {} for {}", b.user.name, b.amount)
         } else {

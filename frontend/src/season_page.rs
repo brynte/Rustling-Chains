@@ -3,6 +3,7 @@
 use crate::api::{Load, Submit};
 use crate::calendar;
 use crate::league::{History, Part, PartSettings, PastSeason, Record, Season, Standing};
+use crate::links;
 use crate::route::Route;
 use crate::theme;
 use crate::types::Tournament;
@@ -260,7 +261,7 @@ fn table(ui: &mut Ui, cx: &Cx, all: &[Standing]) {
                 name = name.strong();
             }
             ui.label(name);
-            ui.label(RichText::new(s.score.to_string()).color(theme::ACCENT));
+            ui.label(RichText::new(s.score.to_string()).color(theme::accent()));
         });
     }
 }
@@ -271,7 +272,7 @@ fn part(ui: &mut Ui, cx: &Cx, p: &Part) {
             RichText::new(&p.settings.name)
                 .strong()
                 .size(17.0)
-                .color(theme::ACCENT),
+                .color(theme::accent()),
         );
         let mut under = format!("From {}", p.settings.starts_on.format("%-d %B %Y"));
         if let Some(n) = p.settings.qualifiers {
@@ -290,7 +291,7 @@ fn part(ui: &mut Ui, cx: &Cx, p: &Part) {
         } else {
             p.competitions.join(", ")
         };
-        ui.label(RichText::new(list).small().color(theme::MUTED));
+        ui.label(RichText::new(list).small().color(theme::muted()));
     });
 }
 
@@ -323,7 +324,7 @@ fn history(ui: &mut Ui, cx: &mut Cx, tournament: i32, h: &History) {
 
 fn season(ui: &mut Ui, cx: &mut Cx, tournament: i32, s: &PastSeason) {
     widgets::card(ui, |ui| {
-        ui.label(RichText::new(&s.name).strong().size(17.0).color(theme::ACCENT));
+        ui.label(RichText::new(&s.name).strong().size(17.0).color(theme::accent()));
         let ended = s.ended_at.with_timezone(&Local).format("%-d %B %Y");
         widgets::muted(ui, &format!("Ended {ended}"));
         if let Some(first) = s.standings.first() {
@@ -331,16 +332,17 @@ fn season(ui: &mut Ui, cx: &mut Cx, tournament: i32, s: &PastSeason) {
         }
         table(ui, cx, &s.standings);
         for (name, standings) in &s.parts {
-            ui.label(RichText::new(name).color(theme::ACCENT));
+            ui.label(RichText::new(name).color(theme::accent()));
             table(ui, cx, standings);
         }
         ui.horizontal_wrapped(|ui| {
             for c in &s.competitions {
-                if ui.link(&c.name).clicked() {
-                    *cx.go = Some(Route::Scores {
-                        tournament,
-                        competition: c.id,
-                    });
+                let to = Route::Scores {
+                    tournament,
+                    competition: c.id,
+                };
+                if links::page(ui, &c.name, to) {
+                    *cx.go = Some(to);
                 }
             }
         });
@@ -354,9 +356,9 @@ fn records(ui: &mut Ui, cx: &mut Cx, tournament: i32, title: &str, all: &[Record
     }
     for r in all {
         ui.horizontal_wrapped(|ui| {
-            ui.label(RichText::new(r.score.to_string()).strong().color(theme::ACCENT));
+            ui.label(RichText::new(r.score.to_string()).strong().color(theme::accent()));
             if let Some(p) = &r.player {
-                if widgets::player(ui, cx.api, p.id, &p.name) {
+                if widgets::player(ui, cx.api, tournament, p.id, &p.name) {
                     *cx.go = Some(Route::Player {
                         tournament,
                         player: p.id,

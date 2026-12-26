@@ -2,9 +2,7 @@
 
 use crate::api::Api;
 use crate::theme;
-use egui::{Color32, Ui};
-
-const EMPTY: Color32 = Color32::from_rgb(64, 54, 42);
+use egui::Ui;
 
 /// Takes a round space of this size, and draws the picture in it.
 pub fn portrait(ui: &mut Ui, api: &Api, pdga_number: i32, size: f32) {
@@ -31,12 +29,12 @@ fn paint(ui: &Ui, api: &Api, pdga_number: i32, rect: egui::Rect) {
     // Someone without a picture: a head and shoulders
     let c = rect.center();
     let p = ui.painter();
-    p.circle_filled(c, radius, EMPTY);
-    p.circle_filled(c - egui::vec2(0.0, radius * 0.25), radius * 0.32, theme::MUTED);
+    p.circle_filled(c, radius, theme::line());
+    p.circle_filled(c - egui::vec2(0.0, radius * 0.25), radius * 0.32, theme::muted());
     let body = egui::Rect::from_center_size(
         c + egui::vec2(0.0, radius * 0.48),
         egui::vec2(radius * 1.1, radius * 0.5),
     );
     let round = (radius * 0.25) as u8;
-    p.rect_filled(body, round, theme::MUTED);
+    p.rect_filled(body, round, theme::muted());
 }

@@ -226,7 +226,7 @@ impl PicksPage {
         let registered = self.registered.ok().and_then(|r| r.as_ref());
         for (i, (pick, text)) in self.draft.iter_mut().enumerate() {
             egui::Frame::new()
-                .fill(theme::CARD)
+                .fill(theme::card())
                 .corner_radius(8)
                 .inner_margin(egui::Margin::symmetric(12, 8))
                 .show(ui, |ui| {
@@ -282,7 +282,7 @@ impl PicksPage {
                                     under += r.mark(pick.pdga_number, pick.division);
                                 }
                                 ui.add(
-                                    egui::Label::new(RichText::new(under).small().color(theme::MUTED))
+                                    egui::Label::new(RichText::new(under).small().color(theme::muted()))
                                         .truncate(),
                                 );
                             });

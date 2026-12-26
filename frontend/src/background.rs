@@ -84,7 +84,7 @@ impl Background {
             return 0.0;
         }
         let frame = egui::Frame::new()
-            .fill(theme::CARD)
+            .fill(theme::card())
             .inner_margin(egui::Margin::symmetric(14, 8));
         let (mut again, mut close) = (None, None);
         let strip = egui::Panel::bottom("background").frame(frame).show(ui, |ui| {

@@ -183,6 +183,7 @@ pub fn routes() -> Vec<Route> {
         get_all_picks,
         get_me,
         set_my_email,
+        set_my_theme,
         change_my_password,
         request_password_reset,
         confirm_password_reset,

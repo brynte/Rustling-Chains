@@ -19,6 +19,8 @@ pub struct Me {
     admin: bool,
     /// Missing for accounts from before addresses were required
     email: Option<String>,
+    /// None for the usual look
+    theme: Option<String>,
 }
 
 #[openapi(tag = "User")]
@@ -30,6 +32,7 @@ pub(crate) async fn get_me(user: UserAuthentication) -> Result<Json<Me>, Generic
         username: user.name.clone(),
         admin: user.admin,
         email: user.email.clone(),
+        theme: user.theme.clone(),
     }))
 }
 
@@ -48,6 +51,22 @@ pub(crate) async fn set_my_email(
     new: Json<NewEmail>,
 ) -> Done {
     account::set_email(db, user.to_user_model()?, &new.email, new.password.as_deref()).await?;
+    Ok("Saved")
+}
+
+#[derive(Deserialize, JsonSchema)]
+pub struct NewTheme {
+    theme: String,
+}
+
+#[openapi(tag = "User")]
+#[post("/me/theme", data = "<new>")]
+pub(crate) async fn set_my_theme(
+    user: UserAuthentication,
+    db: &State<DatabaseConnection>,
+    new: Json<NewTheme>,
+) -> Done {
+    account::set_theme(db.inner(), user.to_user_model()?.id, &new.theme).await?;
     Ok("Saved")
 }
 

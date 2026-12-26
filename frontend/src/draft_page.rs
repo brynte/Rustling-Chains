@@ -6,6 +6,7 @@ use crate::api::{Api, Load, Submit};
 use crate::details::Who;
 use crate::draft_plan;
 use crate::draft_setup::Setup;
+use crate::links;
 use crate::pick_order;
 use crate::portrait::portrait;
 use crate::practice::{Act, Practice, Table};
@@ -239,10 +240,10 @@ impl DraftPage {
                 widgets::muted(ui, &t.name);
             }
             if self.practice.is_some() {
-                if ui.link("To the real draft").clicked() {
+                if links::page(ui, "To the real draft", Route::Draft(self.id)) {
                     *cx.go = Some(Route::Draft(self.id));
                 }
-            } else if ui.link("Practice against the computer").clicked() {
+            } else if links::page(ui, "Practice against the computer", Route::Practice(self.id)) {
                 *cx.go = Some(Route::Practice(self.id));
             }
         });
@@ -461,18 +462,18 @@ impl DraftPage {
         let mine = d.on_clock == Some(cx.me);
         let name = |id: i32| d.name(id).to_owned();
         let (color, title) = match (&d.status, &d.lot, d.on_clock) {
-            (DraftStatus::Done, ..) => (theme::GOOD, "The draft is done".to_owned()),
-            (DraftStatus::Paused, ..) => (theme::INFO, "The draft is paused".to_owned()),
+            (DraftStatus::Done, ..) => (theme::good(), "The draft is done".to_owned()),
+            (DraftStatus::Paused, ..) => (theme::info(), "The draft is paused".to_owned()),
             (_, Some(lot), _) if lot.bidder == cx.me => {
-                (theme::GOOD, format!("Bidding for {} – you lead", lot.player))
+                (theme::good(), format!("Bidding for {} – you lead", lot.player))
             }
-            (_, Some(lot), _) => (theme::INFO, format!("Bidding for {}", lot.player)),
+            (_, Some(lot), _) => (theme::info(), format!("Bidding for {}", lot.player)),
             (_, _, Some(_)) if mine && d.is_auction() => {
-                (theme::WARN, "Your turn to put up a player".to_owned())
+                (theme::warn(), "Your turn to put up a player".to_owned())
             }
-            (_, _, Some(_)) if mine => (theme::WARN, "Your turn to pick".to_owned()),
-            (_, _, Some(id)) => (theme::INFO, format!("{} is picking", name(id))),
-            _ => (theme::INFO, "Waiting".to_owned()),
+            (_, _, Some(_)) if mine => (theme::warn(), "Your turn to pick".to_owned()),
+            (_, _, Some(id)) => (theme::info(), format!("{} is picking", name(id))),
+            _ => (theme::info(), "Waiting".to_owned()),
         };
         let shown = egui::Frame::new()
             .fill(color)
@@ -625,7 +626,7 @@ impl DraftPage {
         if ui.available_width() >= 860.0 {
             ui.columns(2, |columns| {
                 columns[0].with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                    ui.label(RichText::new("Players").strong().color(theme::ACCENT));
+                    ui.label(RichText::new("Players").strong().color(theme::accent()));
                     self.tab_content(ui, cx, d, Tab::Players);
                 });
                 columns[1].with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
@@ -905,7 +906,7 @@ impl DraftPage {
         teams.sort_by_key(|t| t.user_id != cx.me);
         for t in teams {
             egui::Frame::new()
-                .fill(theme::CARD)
+                .fill(theme::card())
                 .corner_radius(8)
                 .inner_margin(egui::Margin::symmetric(14, 10))
                 .show(ui, |ui| {
@@ -924,10 +925,10 @@ impl DraftPage {
                             under += &format!(", bids up to {}", t.highest_bid.unwrap_or(0));
                         }
                     }
-                    ui.label(RichText::new(under).small().color(theme::MUTED));
+                    ui.label(RichText::new(under).small().color(theme::muted()));
                     for roster in 0..d.rosters.len() {
                         if let Some(name) = d.roster_name(roster) {
-                            ui.label(RichText::new(name).size(14.0).color(theme::ACCENT));
+                            ui.label(RichText::new(name).size(14.0).color(theme::accent()));
                         }
                         for p in d
                             .picks
@@ -1063,12 +1064,12 @@ fn latest(ui: &mut Ui, cx: &Cx, d: &Draft) {
             ui.horizontal(|ui| {
                 for (i, p) in d.picks.iter().rev().take(12).enumerate() {
                     let line = if i == 0 {
-                        theme::ACCENT
+                        theme::accent()
                     } else {
                         Color32::TRANSPARENT
                     };
                     egui::Frame::new()
-                        .fill(theme::CARD)
+                        .fill(theme::card())
                         .stroke(egui::Stroke::new(1.5, line))
                         .corner_radius(8)
                         .inner_margin(egui::Margin::symmetric(8, 6))
@@ -1084,7 +1085,7 @@ fn latest(ui: &mut Ui, cx: &Cx, d: &Draft) {
                                 let verb = if p.price.is_some() { "bought" } else { "picked" };
                                 let price = p.price.map_or(String::new(), |p| format!(" for {p}"));
                                 let text = RichText::new(format!("{who} {verb}{price}")).small();
-                                ui.add(egui::Label::new(text.color(theme::ACCENT)).extend());
+                                ui.add(egui::Label::new(text.color(theme::accent())).extend());
                                 let name = RichText::new(&p.player).strong();
                                 ui.add(egui::Label::new(name).extend());
                             });
@@ -1131,7 +1132,7 @@ fn player_row(
     buttons: impl FnOnce(&mut Ui),
 ) {
     egui::Frame::new()
-        .fill(if gone { Color32::TRANSPARENT } else { theme::CARD })
+        .fill(if gone { Color32::TRANSPARENT } else { theme::card() })
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
@@ -1151,13 +1152,13 @@ fn player_row(
                         ui.spacing_mut().item_spacing.y = 1.0;
                         let mut name = RichText::new(&p.name).strong();
                         if gone {
-                            name = name.strikethrough().color(theme::MUTED);
+                            name = name.strikethrough().color(theme::muted());
                         }
                         ui.add(egui::Label::new(name).truncate());
                         // Who has the player comes first, as the line can be cut
                         let (about, color) = match &taken {
-                            Some(taken) => (format!("{taken} · {}", p.about()), theme::ACCENT),
-                            None => (p.about(), theme::MUTED),
+                            Some(taken) => (format!("{taken} · {}", p.about()), theme::accent()),
+                            None => (p.about(), theme::muted()),
                         };
                         ui.add(egui::Label::new(RichText::new(about).small().color(color)).truncate());
                     });

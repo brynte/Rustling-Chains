@@ -27,18 +27,12 @@ const PAUSE: Duration = Duration::from_secs(3);
 const KEPT_DAYS: i64 = 7;
 const YEARS: i32 = 3;
 const LATEST: usize = 5;
-/// From Wikidata, and the DGPT's page about the first one
-const INSTAGRAM: [(i32, &str); 6] = [
-    (75412, "gannon_buhr"),
-    (27523, "paul_mcbeth"),
-    (29190, "ppierce29190"),
-    (59227, "hennablomroos"),
-    (107335, "silvasaarinen"),
-    (181772, "idaemilienesse"),
-];
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
 pub struct Event {
+    /// At the PDGA. Missing in what was saved before it was read
+    #[serde(default)]
+    id: Option<i32>,
     name: String,
     date: NaiveDate,
     /// None if they did not finish
@@ -92,6 +86,16 @@ fn counts(tier: &str) -> bool {
         .any(|t| tier == *t || tier.split('/').next() == Some(*t))
 }
 
+/// Accounts that a trustworthy page ties to the player, with that page.
+fn instagram(player: i32) -> Option<String> {
+    include_str!("../data/instagram.csv")
+        .lines()
+        .filter_map(|l| l.split_once(','))
+        .find(|(number, _)| number.parse() == Ok(player))
+        .and_then(|(_, rest)| rest.split(',').next())
+        .map(str::to_owned)
+}
+
 fn plain(text: &str) -> String {
     text.replace("&#039;", "'")
         .replace("&quot;", "\"")
@@ -106,6 +110,7 @@ fn plain(text: &str) -> String {
 fn read(page: &str) -> Option<Vec<Event>> {
     lazy_static! {
         static ref CELL: Regex = Regex::new(r#"(?s)<td class="([a-z_-]+)[^"]*"[^>]*>(.*?)</td>"#).unwrap();
+        static ref ID: Regex = Regex::new(r"/tour/event/(\d+)").unwrap();
         static ref TITLE: Regex = Regex::new(r#"title="([^"]*)""#).unwrap();
         static ref DATE: Regex = Regex::new(r"\d{4}-\d\d-\d\d").unwrap();
     }
@@ -119,11 +124,9 @@ fn read(page: &str) -> Option<Vec<Event>> {
         };
         let number = |name: &str| cell(name).unwrap_or_default().replace([',', '$'], "");
         Some(Event {
+            id: ID.captures(row).and_then(|c| c[1].parse().ok()),
             name: plain(&TITLE.captures(row)?[1]),
-            date: DATE
-                .find_iter(row)
-                .last()
-                .and_then(|d| d.as_str().parse().ok())?,
+            date: DATE.find_iter(row).last().and_then(|d| d.as_str().parse().ok())?,
             place: number("place").parse().ok().filter(|p| (1..900).contains(p)),
             division: cell("division")?,
             tier: cell("tier")?,
@@ -164,10 +167,7 @@ fn career(row: &career::Model, this_year: i32, standings: Vec<Standing>) -> Care
         dgpt: None,
         instagram: None,
         url: row.page.as_ref().map(|p| format!("{SITE}/player/{p}/profile")),
-        summaries: years
-            .chain([None])
-            .map(|year| sum(year, events.iter()))
-            .collect(),
+        summaries: years.chain([None]).map(|year| sum(year, events.iter())).collect(),
         latest: events.into_iter().take(LATEST).collect(),
         standings,
     }
@@ -179,6 +179,8 @@ async fn saved(db: &impl ConnectionTrait, player: i32) -> Result<Option<career::
 
 fn fresh(row: &career::Model) -> bool {
     Utc::now().signed_duration_since(row.fetched_at) < chrono::Duration::days(KEPT_DAYS)
+        // From before the numbers of the events were saved
+        && (row.events == "[]" || row.events.contains("\"id\":"))
 }
 
 pub async fn of(db: &impl ConnectionTrait, player: i32) -> Result<Career> {
@@ -186,10 +188,7 @@ pub async fn of(db: &impl ConnectionTrait, player: i32) -> Result<Career> {
     let standings = dgpt::of(db, player, row.page.as_deref()).await?;
     Ok(Career {
         dgpt: dgpt::page(player, &standings),
-        instagram: INSTAGRAM
-            .iter()
-            .find(|(n, _)| *n == player)
-            .map(|(_, name)| (*name).to_owned()),
+        instagram: instagram(player),
         ..career(&row, Utc::now().year(), standings)
     })
 }
@@ -198,7 +197,10 @@ async fn up_to_date(db: &impl ConnectionTrait, player: i32) -> Result<career::Mo
     if let Some(row) = saved(db, player).await?.filter(fresh) {
         return Ok(row);
     }
-    let known = player::Entity::find_by_id(player).one(db).await.map_err(db_error)?;
+    let known = player::Entity::find_by_id(player)
+        .one(db)
+        .await
+        .map_err(db_error)?;
     if known.is_none() {
         return Err(GenericError::Conflict("No such player"));
     }
@@ -326,11 +328,26 @@ mod tests {
     }
 
     #[test]
+    fn accounts() {
+        assert_eq!(instagram(27523).as_deref(), Some("paul_mcbeth"));
+        assert_eq!(instagram(1), None);
+        let mut players = std::collections::HashSet::new();
+        for l in include_str!("../data/instagram.csv").lines().skip(1) {
+            let cells: Vec<_> = l.split(',').collect();
+            assert_eq!(cells.len(), 4, "{l}");
+            assert!(players.insert(cells[0].parse::<i32>().unwrap()), "{l}");
+            let ok = |c: char| c.is_ascii_alphanumeric() || c == '.' || c == '_';
+            assert!(!cells[1].is_empty() && cells[1].chars().all(ok), "{l}");
+        }
+    }
+
+    #[test]
     fn reads_the_events() {
         let events = read(&page()).unwrap();
         assert_eq!(events.len(), 4);
         assert_eq!(events[0].name, "Players' Cup & Co");
         assert_eq!((events[0].place, events[0].cash), (Some(2), 1380.0));
+        assert_eq!(events[0].id, Some(1));
         assert_eq!((events[2].place, events[2].division.as_str()), (None, "MPO"));
         assert!(read("<html>Front page</html>").is_none());
     }

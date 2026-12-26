@@ -44,6 +44,7 @@ mod event_picker;
 mod invite_dialog;
 mod league;
 mod lineup;
+mod links;
 mod list_admin;
 mod list_dialog;
 mod live;

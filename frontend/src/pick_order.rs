@@ -29,12 +29,12 @@ pub fn show<'a>(ui: &mut Ui, teams: Option<usize>, rows: impl Iterator<Item = Ro
             widgets::section(ui, &format!("Round {round}"));
         }
         let line = if row.mine {
-            theme::ACCENT
+            theme::accent()
         } else {
             Color32::TRANSPARENT
         };
         egui::Frame::new()
-            .fill(theme::CARD)
+            .fill(theme::card())
             .stroke(egui::Stroke::new(1.0, line))
             .corner_radius(8)
             .inner_margin(egui::Margin::symmetric(10, 6))
@@ -43,7 +43,7 @@ pub fn show<'a>(ui: &mut Ui, teams: Option<usize>, rows: impl Iterator<Item = Ro
                 let mut right = 0.0;
                 let line = ui.horizontal(|ui| {
                     let number = RichText::new(format!("{:>2}", i + 1)).monospace().strong();
-                    ui.label(number.size(18.0).color(theme::ACCENT));
+                    ui.label(number.size(18.0).color(theme::accent()));
                     row.golfer.portrait(ui, 36.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         right = row.golfer.arrow(ui);
@@ -53,9 +53,9 @@ pub fn show<'a>(ui: &mut Ui, teams: Option<usize>, rows: impl Iterator<Item = Ro
                             ui.horizontal(|ui| {
                                 ui.spacing_mut().item_spacing.x = 4.0;
                                 let who = RichText::new(format!("Picked by {}", row.who)).size(14.0);
-                                ui.label(if row.mine { who.color(theme::ACCENT) } else { who });
+                                ui.label(if row.mine { who.color(theme::accent()) } else { who });
                                 let about = RichText::new(format!("· {}", row.about)).size(14.0);
-                                ui.add(Label::new(about.color(theme::MUTED)).truncate());
+                                ui.add(Label::new(about.color(theme::muted())).truncate());
                             });
                         });
                     });

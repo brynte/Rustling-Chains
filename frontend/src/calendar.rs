@@ -32,7 +32,7 @@ pub fn show(ui: &mut Ui, month: &mut NaiveDate, chosen: &mut Option<NaiveDate>, 
         for day in DAYS {
             ui.add_sized(
                 [CELL.x, 18.0],
-                egui::Label::new(RichText::new(day).small().color(theme::MUTED)),
+                egui::Label::new(RichText::new(day).small().color(theme::muted())),
             );
         }
         ui.end_row();
@@ -42,11 +42,11 @@ pub fn show(ui: &mut Ui, month: &mut NaiveDate, chosen: &mut Option<NaiveDate>, 
                 let on = *chosen == Some(day);
                 let mut text = RichText::new(day.day().to_string());
                 if on {
-                    text = text.color(egui::Color32::BLACK).strong();
+                    text = text.color(theme::on_accent()).strong();
                 }
                 let mut button = egui::Button::new(text).min_size(CELL);
                 if on {
-                    button = button.fill(theme::ACCENT);
+                    button = button.fill(theme::accent());
                 }
                 if ui.add_enabled(day >= from, button).clicked() {
                     *chosen = Some(day);

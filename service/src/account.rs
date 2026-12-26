@@ -78,6 +78,22 @@ pub async fn set_email(
     Ok(())
 }
 
+/// The looks of the site, which has their colours.
+const THEMES: [&str; 5] = ["rust", "forest", "midnight", "daylight", "contrast"];
+
+pub async fn set_theme(db: &DatabaseConnection, user_id: i32, theme: &str) -> Result<()> {
+    if !THEMES.contains(&theme) {
+        return Err(GenericError::BadRequest("There is no such theme"));
+    }
+    user::Entity::update_many()
+        .col_expr(user::Column::Theme, Expr::value(theme))
+        .filter(user::Column::Id.eq(user_id))
+        .exec(db)
+        .await
+        .map_err(db_error)?;
+    Ok(())
+}
+
 /// Also logs out every other browser; `session` is the one asking.
 pub async fn change_password(
     db: &DatabaseConnection,

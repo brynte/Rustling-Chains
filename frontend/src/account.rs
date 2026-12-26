@@ -1,6 +1,7 @@
 //! The user's own account: e-mail address, password and logging out.
 
 use crate::api::{Load, Submit};
+use crate::theme::{self, Theme};
 use crate::types::MailSettings;
 use crate::widgets::{self, Ask, Cx};
 use egui::Ui;
@@ -75,6 +76,7 @@ pub struct AccountPage {
     /// The secret address of the user's calendar.
     calendar: Option<Load<String>>,
     new_calendar: Submit,
+    save_theme: Submit,
 }
 
 impl AccountPage {
@@ -85,6 +87,7 @@ impl AccountPage {
             *cx.ask = Some(Ask::LogOut);
         }
 
+        self.appearance(ui, cx);
         self.mail_settings(ui, cx);
         self.calendar(ui, cx);
 
@@ -122,6 +125,28 @@ impl AccountPage {
 
         widgets::section(ui, "Change e-mail address");
         self.email.fields(ui, cx, true);
+    }
+
+    /// Seen at once, and saved for the user's other browsers.
+    fn appearance(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        widgets::section(ui, "Appearance");
+        self.save_theme.poll(cx.api);
+        let mut chosen = None;
+        ui.horizontal_wrapped(|ui| {
+            for t in Theme::ALL {
+                if sample(ui, t).clicked() {
+                    chosen = Some(t);
+                }
+            }
+        });
+        if let Some(t) = chosen.filter(|t| *t != theme::current() && !self.save_theme.busy()) {
+            theme::change(ui.ctx(), t);
+            self.save_theme
+                .start(cx.api.post("/me/theme", Some(&json!({"theme": t.id()}))));
+        }
+        if let Some(e) = &self.save_theme.error {
+            widgets::error(ui, e);
+        }
     }
 
     fn calendar(&mut self, ui: &mut Ui, cx: &mut Cx) {
@@ -198,4 +223,48 @@ impl AccountPage {
         }
         widgets::muted(ui, "On the site you always get them.");
     }
+}
+
+/// A small picture of a theme, with its name.
+fn sample(ui: &mut Ui, theme: Theme) -> egui::Response {
+    let (rect, click) = ui.allocate_exact_size(egui::vec2(150.0, 74.0), egui::Sense::click());
+    let c = theme.palette();
+    let chosen = theme == theme::current();
+    let line = if chosen || click.hovered() || click.has_focus() {
+        theme::accent()
+    } else {
+        theme::line()
+    };
+    let p = ui.painter();
+    p.rect(
+        rect,
+        8.0,
+        c.page,
+        egui::Stroke::new(if chosen { 3.0 } else { 1.0 }, line),
+        egui::StrokeKind::Inside,
+    );
+    let card = egui::Rect::from_min_max(
+        rect.min + egui::vec2(10.0, 38.0),
+        rect.max - egui::vec2(10.0, 10.0),
+    );
+    p.rect_filled(card, 5.0, c.card);
+    p.circle_filled(card.left_center() + egui::vec2(14.0, 0.0), 7.0, c.accent);
+    let bar = egui::Rect::from_min_size(card.left_center() + egui::vec2(28.0, -2.0), egui::vec2(66.0, 4.0));
+    p.rect_filled(bar, 2.0, c.text);
+    let name = if chosen {
+        format!("✔ {}", theme.label())
+    } else {
+        theme.label().to_owned()
+    };
+    p.text(
+        rect.min + egui::vec2(12.0, 11.0),
+        egui::Align2::LEFT_TOP,
+        name,
+        egui::FontId::proportional(15.0),
+        c.text,
+    );
+    click.widget_info(|| {
+        egui::WidgetInfo::selected(egui::WidgetType::RadioButton, true, chosen, theme.label())
+    });
+    click.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

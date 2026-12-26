@@ -3,6 +3,7 @@
 use crate::api::Load;
 use crate::details::Who;
 use crate::league::{Joker, Played};
+use crate::links;
 use crate::live::{self, Ticker};
 use crate::route::Route;
 use crate::theme;
@@ -54,9 +55,7 @@ impl ScoresPage {
                 ui.label(c.dates());
                 widgets::muted(ui, c.level.label());
                 if let Some(page) = c.page() {
-                    ui.add(
-                        egui::Hyperlink::from_label_and_url("Open on pdga.com", page).open_in_new_tab(true),
-                    );
+                    links::web(ui, "Open on pdga.com", &page);
                 }
             }
             None => {
@@ -82,7 +81,7 @@ impl ScoresPage {
             list.sort_by_key(|u| std::cmp::Reverse(u.competition_scores.total_score));
             for u in &list {
                 egui::Frame::new()
-                    .fill(theme::CARD)
+                    .fill(theme::card())
                     .corner_radius(8)
                     .inner_margin(14)
                     .show(ui, |ui| {
@@ -96,7 +95,7 @@ impl ScoresPage {
                             ui,
                             None,
                             RichText::new(&u.user.username).strong(),
-                            RichText::new(total.to_string()).size(18.0).color(theme::ACCENT),
+                            RichText::new(total.to_string()).size(18.0).color(theme::accent()),
                             live.and_then(|l| {
                                 live::change(l, |c| {
                                     c.competition_id == self.competition && c.user_id == u.user.id

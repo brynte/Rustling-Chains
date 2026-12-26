@@ -190,7 +190,7 @@ impl TournamentPage {
                 for (ui, (tab, name)) in columns.iter_mut().zip(TABS) {
                     // Columns are justified, which would stretch the lines of text.
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
-                        ui.label(RichText::new(name).strong().color(theme::ACCENT));
+                        ui.label(RichText::new(name).strong().color(theme::accent()));
                         self.section(ui, cx, tab);
                     });
                 }
@@ -272,7 +272,9 @@ impl TournamentPage {
                         "See picks"
                     };
                     let title = format!("{place}. {}", p.user.username);
-                    let score = RichText::new(p.score.to_string()).size(18.0).color(theme::ACCENT);
+                    let score = RichText::new(p.score.to_string())
+                        .size(18.0)
+                        .color(theme::accent());
                     let change = self
                         .live
                         .any()

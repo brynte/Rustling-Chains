@@ -3,6 +3,7 @@
 use crate::api::{Api, Load};
 use crate::background::Background;
 use crate::details::{self, Details, Who};
+use crate::links;
 use crate::portrait::portrait;
 use crate::route::Route;
 use crate::theme;
@@ -83,7 +84,7 @@ impl Toasts {
             .show(ctx, |ui| {
                 for (text, _) in &self.0 {
                     egui::Frame::new()
-                        .fill(theme::GOOD)
+                        .fill(theme::good())
                         .corner_radius(8)
                         .inner_margin(12)
                         .show(ui, |ui| {
@@ -96,11 +97,11 @@ impl Toasts {
 }
 
 pub fn error(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::ERROR_TEXT));
+    ui.label(RichText::new(text).color(theme::error()));
 }
 
 pub fn muted(ui: &mut Ui, text: &str) {
-    ui.label(RichText::new(text).color(theme::MUTED));
+    ui.label(RichText::new(text).color(theme::muted()));
 }
 
 /// Draws loaded data, or the spinner or error in its place.
@@ -115,7 +116,7 @@ pub fn loaded<T: Send + 'static>(ui: &mut Ui, load: &Load<T>, add: impl FnOnce(&
 }
 
 pub fn primary_button(text: &str) -> egui::Button<'static> {
-    egui::Button::new(RichText::new(text).color(Color32::BLACK).strong()).fill(theme::ACCENT)
+    egui::Button::new(RichText::new(text).color(theme::on_accent()).strong()).fill(theme::accent())
 }
 
 /// A full-width card that can be clicked: a title, a line under it, and
@@ -156,7 +157,7 @@ fn any_row(
     more: Option<RichText>,
 ) -> egui::Response {
     let frame = egui::Frame::new()
-        .fill(theme::CARD)
+        .fill(theme::card())
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10));
     let id = ui.next_auto_id();
@@ -182,7 +183,8 @@ fn any_row(
                     ui.add(egui::Label::new(RichText::new(title).strong()).truncate());
                     if !subtitle.is_empty() {
                         ui.add(
-                            egui::Label::new(RichText::new(subtitle).small().color(theme::MUTED)).truncate(),
+                            egui::Label::new(RichText::new(subtitle).small().color(theme::muted()))
+                                .truncate(),
                         );
                     }
                 });
@@ -195,7 +197,7 @@ fn any_row(
         ui.painter().rect_stroke(
             response.rect,
             8.0,
-            egui::Stroke::new(1.0, theme::ACCENT),
+            egui::Stroke::new(1.0, theme::accent()),
             egui::StrokeKind::Inside,
         );
     }
@@ -260,7 +262,7 @@ pub fn entered(ui: &Ui, field: &egui::Response) -> bool {
 /// A card that holds more than a row.
 pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .fill(theme::CARD)
+        .fill(theme::card())
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -271,9 +273,9 @@ pub fn card<R>(ui: &mut Ui, add: impl FnOnce(&mut Ui) -> R) -> R {
 }
 
 /// A disc golfer in a line of text. True when clicked.
-pub fn player(ui: &mut Ui, api: &Api, pdga_number: i32, name: &str) -> bool {
-    portrait(ui, api, pdga_number, 28.0);
-    ui.link(name).clicked()
+pub fn player(ui: &mut Ui, api: &Api, tournament: i32, player: i32, name: &str) -> bool {
+    portrait(ui, api, player, 28.0);
+    links::page(ui, name, Route::Player { tournament, player })
 }
 
 /// A field for a password.
@@ -284,7 +286,7 @@ pub fn secret(text: &mut String) -> egui::TextEdit<'_> {
 /// A heading for the next part of a page.
 pub fn section(ui: &mut Ui, title: &str) {
     ui.add_space(14.0);
-    ui.label(RichText::new(title).size(17.0).strong().color(theme::ACCENT));
+    ui.label(RichText::new(title).size(17.0).strong().color(theme::accent()));
 }
 
 /// Buttons to choose between a few values.

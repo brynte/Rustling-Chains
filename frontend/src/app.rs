@@ -9,6 +9,7 @@ use crate::bids_page::BidsPage;
 use crate::chat_page::ChatPage;
 use crate::details::Details;
 use crate::draft_page::DraftPage;
+use crate::links;
 use crate::login_form::{self, Mode, Sent};
 use crate::notifications::{NotificationsPage, INBOX};
 use crate::picks::PicksPage;
@@ -19,7 +20,7 @@ use crate::route::{invite_token, reset_token, Route};
 use crate::rules_page::RulesPage;
 use crate::scores::ScoresPage;
 use crate::season_page::SeasonPage;
-use crate::theme;
+use crate::theme::{self, Theme};
 use crate::tournament::TournamentPage;
 use crate::tournaments::TournamentsPage;
 use crate::trades_page::TradesPage;
@@ -87,7 +88,7 @@ pub struct App {
 
 impl App {
     pub fn new(cc: &eframe::CreationContext) -> Self {
-        theme::apply(&cc.egui_ctx);
+        theme::start(&cc.egui_ctx);
         egui_extras::install_image_loaders(&cc.egui_ctx);
         login_form::install(&cc.egui_ctx);
         let api = Api::new(&origin(), cc.egui_ctx.clone());
@@ -158,6 +159,10 @@ impl App {
     fn logged_in(&mut self, ui: &mut egui::Ui) -> Option<Rc<Me>> {
         if let Session::Checking(load) = &mut self.session {
             if load.poll(&self.api) {
+                if let Some(me) = load.ok() {
+                    let theme = me.theme.as_deref().and_then(Theme::from_id);
+                    theme::change(ui.ctx(), theme.unwrap_or_default());
+                }
                 self.session = match load.ok() {
                     Some(me) => Session::LoggedIn(Rc::new(me.clone())),
                     None => Session::LoggedOut,
@@ -269,7 +274,7 @@ impl App {
 
     fn top_bar(&mut self, ui: &mut egui::Ui, me: &Me, go: &mut Option<Route>) {
         let frame = egui::Frame::new()
-            .fill(theme::CARD)
+            .fill(theme::card())
             .inner_margin(egui::Margin::symmetric(14, 8));
         egui::Panel::top("top").frame(frame).show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -295,7 +300,7 @@ impl App {
                         RichText::new("Rustling Chains")
                             .size(18.0)
                             .strong()
-                            .color(theme::ACCENT),
+                            .color(theme::accent()),
                     );
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -326,7 +331,7 @@ impl App {
 /// Something to know on every page, with a button. True when it is clicked.
 fn info_bar(ui: &mut egui::Ui, id: &'static str, text: &str, button: &str, enabled: bool) -> bool {
     let frame = egui::Frame::new()
-        .fill(theme::INFO)
+        .fill(theme::info())
         .inner_margin(egui::Margin::symmetric(14, 8));
     egui::Panel::top(id)
         .frame(frame)
@@ -506,6 +511,7 @@ impl eframe::App for App {
                 });
         });
         self.toasts.show(ui.ctx(), strip);
+        links::finish();
         match ask {
             Some(Ask::LogOut) if !self.logout.busy() => {
                 self.logout.start(self.api.post("/logout", None::<&()>));

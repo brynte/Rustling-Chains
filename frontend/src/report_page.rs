@@ -2,6 +2,7 @@
 
 use crate::api::Load;
 use crate::league::{Report, Star};
+use crate::links;
 use crate::route::Route;
 use crate::theme;
 use crate::widgets::{self, Cx};
@@ -28,11 +29,12 @@ impl ReportPage {
         let mut go = None;
         widgets::loaded(ui, &self.report, |ui, r| {
             ui.heading(format!("Report: {}", r.competition));
-            if ui.link("All results").clicked() {
-                go = Some(Route::Scores {
-                    tournament: self.tournament,
-                    competition: self.competition,
-                });
+            let results = Route::Scores {
+                tournament: self.tournament,
+                competition: self.competition,
+            };
+            if links::page(ui, "All results", results) {
+                go = Some(results);
             }
             for (i, l) in r.lines.iter().enumerate() {
                 let climb = match l.climb {
@@ -41,7 +43,9 @@ impl ReportPage {
                     n => format!("down {}", -n),
                 };
                 let under = format!("{} in the standings with {} · {climb}", place(l.rank), l.total);
-                let score = RichText::new(l.score.to_string()).size(18.0).color(theme::ACCENT);
+                let score = RichText::new(l.score.to_string())
+                    .size(18.0)
+                    .color(theme::accent());
                 let title = format!("{}. {}", i + 1, l.user.name);
                 if widgets::row(ui, &title, &under, Some(score)).clicked() {
                     go = Some(Route::Picks {
@@ -97,7 +101,9 @@ fn place(n: usize) -> String {
 /// Returns the player when clicked.
 fn show(ui: &mut Ui, cx: &Cx, title: &str, s: &Star, what: &str) -> Option<i32> {
     widgets::section(ui, title);
-    let points = RichText::new(s.score.to_string()).size(18.0).color(theme::ACCENT);
+    let points = RichText::new(s.score.to_string())
+        .size(18.0)
+        .color(theme::accent());
     let under = format!("{what} {} {} points", s.user.name, s.score);
     widgets::player_row(ui, cx.api, s.player.id, &s.player.name, &under, Some(points))
         .clicked()

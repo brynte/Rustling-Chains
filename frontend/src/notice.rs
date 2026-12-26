@@ -12,17 +12,17 @@ const LONGEST: usize = 1000;
 pub fn show(ui: &mut Ui, board: &Board) {
     let Some(text) = &board.notice else { return };
     egui::Frame::new()
-        .fill(theme::CARD)
-        .stroke(egui::Stroke::new(1.0, theme::ACCENT))
+        .fill(theme::card())
+        .stroke(egui::Stroke::new(1.0, theme::accent()))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.label(RichText::new("From the owner").strong().color(theme::ACCENT));
+            ui.label(RichText::new("From the owner").strong().color(theme::accent()));
             ui.add(egui::Label::new(text).wrap());
             if let Some(at) = board.notice_at {
                 let at = at.with_timezone(&chrono::Local).format("%-d %B %Y, %H:%M");
-                ui.label(RichText::new(at.to_string()).small().color(theme::MUTED));
+                ui.label(RichText::new(at.to_string()).small().color(theme::muted()));
             }
         });
 }

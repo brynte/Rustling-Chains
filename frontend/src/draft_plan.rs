@@ -166,7 +166,7 @@ pub fn panel<R>(
     let waits = !automatic && left <= 0;
     ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     egui::Frame::new()
-        .fill(if waits { theme::WARN } else { theme::INFO })
+        .fill(if waits { theme::warn() } else { theme::info() })
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {

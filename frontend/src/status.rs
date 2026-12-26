@@ -33,7 +33,7 @@ fn describe(status: &TournamentStatus) -> Panel {
             let title = "Your trading window is open".to_owned();
             let Some(next) = next else {
                 return Panel {
-                    color: theme::GOOD,
+                    color: theme::good(),
                     title,
                     until: None,
                     text: "It closes when the next competition starts. None is planned yet.".into(),
@@ -42,7 +42,11 @@ fn describe(status: &TournamentStatus) -> Panel {
             let left = seconds_to(next.starts_at);
             let date = next.start_date.format("%A %-d %B %Y");
             Panel {
-                color: if left < URGENT { theme::WARN } else { theme::GOOD },
+                color: if left < URGENT {
+                    theme::warn()
+                } else {
+                    theme::good()
+                },
                 title,
                 until: (left > 0).then_some(next.starts_at),
                 text: if left > 0 {
@@ -74,14 +78,14 @@ fn describe(status: &TournamentStatus) -> Panel {
                 );
             }
             Panel {
-                color: theme::INFO,
+                color: theme::info(),
                 title: "Your trading window opens in".into(),
                 until: Some(opens),
                 text,
             }
         }
         ExchangeWindow::Closed => Panel {
-            color: theme::BAD,
+            color: theme::bad(),
             title: "Trading is closed".into(),
             until: None,
             text: format!(
@@ -90,7 +94,7 @@ fn describe(status: &TournamentStatus) -> Panel {
             ),
         },
         ExchangeWindow::Bids { decided_next } => Panel {
-            color: theme::INFO,
+            color: theme::info(),
             title: if decided_next.is_some() {
                 "The bids are decided in"
             } else {
@@ -101,7 +105,7 @@ fn describe(status: &TournamentStatus) -> Panel {
             text: "Free players are won by secret bids. There are no trading windows.".into(),
         },
         ExchangeWindow::NotScheduled => Panel {
-            color: theme::INFO,
+            color: theme::info(),
             title: "No trading window yet".into(),
             until: None,
             text: if status.opens_after_draft {
@@ -175,7 +179,7 @@ pub fn warning(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>, butto
     let open = status.window == ExchangeWindow::AllowedToExchange;
     let left = status.next.as_ref().map(|n| seconds_to(n.starts_at));
     let urgent = open && left.is_some_and(|l| l < 3 * URGENT);
-    let color = if urgent { theme::BAD } else { theme::WARN };
+    let color = if urgent { theme::bad() } else { theme::warn() };
     let mut title = "Your roster is not full".to_owned();
     if let Some(name) = name {
         title = format!("Your roster in {name} is not full");
@@ -214,7 +218,7 @@ pub fn warning(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>, butto
     };
     egui::Frame::new()
         .stroke(egui::Stroke::new(2.0, color))
-        .fill(theme::CARD)
+        .fill(theme::card())
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -223,7 +227,7 @@ pub fn warning(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>, butto
                 RichText::new(format!("⚠ {title}"))
                     .strong()
                     .size(16.0)
-                    .color(theme::ERROR_TEXT),
+                    .color(theme::error()),
             );
             ui.label(text);
             button
@@ -249,8 +253,8 @@ pub fn absent(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) {
         },
     );
     egui::Frame::new()
-        .stroke(egui::Stroke::new(2.0, theme::WARN))
-        .fill(theme::CARD)
+        .stroke(egui::Stroke::new(2.0, theme::warn()))
+        .fill(theme::card())
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -259,7 +263,7 @@ pub fn absent(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) {
                 RichText::new(format!("⚠ Not everyone in your roster{place} plays next"))
                     .strong()
                     .size(16.0)
-                    .color(theme::ERROR_TEXT),
+                    .color(theme::error()),
             );
             ui.label(format!(
                 "{who} {are} not registered for {} on {}. Those who do not play give no points.",
@@ -289,7 +293,11 @@ pub fn draft(ui: &mut Ui, status: &TournamentStatus, name: Option<&str>) -> Opti
         return open.then_some(soon.tournament_id);
     };
     let clicked = egui::Frame::new()
-        .fill(if draft.my_turn { theme::WARN } else { theme::INFO })
+        .fill(if draft.my_turn {
+            theme::warn()
+        } else {
+            theme::info()
+        })
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))
         .show(ui, |ui| {
@@ -394,8 +402,8 @@ mod tests {
                 rules: Default::default(),
             }
         };
-        assert!(describe(&status(48)).color == theme::GOOD);
-        assert!(describe(&status(5)).color == theme::WARN);
+        assert!(describe(&status(48)).color == theme::good());
+        assert!(describe(&status(5)).color == theme::warn());
         // The day has begun: nothing left to count.
         assert!(describe(&status(-5)).until.is_none());
         assert!(summary(&status(-5)).starts_with("⚠ 1 empty slot · "));

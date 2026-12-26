@@ -105,7 +105,7 @@ impl TournamentsPage {
             }
             for t in with(Accepted) {
                 let owner =
-                    (t.owner_id == cx.me).then(|| RichText::new("Owner").small().color(theme::ACCENT));
+                    (t.owner_id == cx.me).then(|| RichText::new("Owner").small().color(theme::accent()));
                 let of = |id: i32| statuses.iter().find(|s| s.tournament_id == id);
                 let under = of(t.id).map_or(String::new(), status::summary);
                 if widgets::row(ui, &t.name, &under, owner).clicked() {
@@ -170,10 +170,10 @@ fn full_name(all: &[TournamentStatus], s: &TournamentStatus) -> String {
 fn invitation(ui: &mut Ui, cx: &Cx, t: &Tournament, answer: &mut Submit) {
     let declined = t.invitation_status == InvitationStatus::Declined;
     egui::Frame::new()
-        .fill(theme::CARD)
+        .fill(theme::card())
         .stroke(egui::Stroke::new(
             1.0,
-            if declined { theme::BAD } else { theme::GOOD },
+            if declined { theme::bad() } else { theme::good() },
         ))
         .corner_radius(8)
         .inner_margin(egui::Margin::symmetric(14, 10))

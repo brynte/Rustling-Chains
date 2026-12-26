@@ -147,7 +147,9 @@ fn participants(
         if m.user_id == t.owner_id {
             under += " · Owner";
         }
-        let score = RichText::new(m.score.to_string()).size(18.0).color(theme::ACCENT);
+        let score = RichText::new(m.score.to_string())
+            .size(18.0)
+            .color(theme::accent());
         if widgets::row(ui, all.username(m.user_id), &under, Some(score)).clicked() {
             editor.open(Dialog::Member {
                 tournament: t.id,
@@ -267,7 +269,9 @@ fn results(
             if s.manual {
                 under += " · Set by hand";
             }
-            let score = RichText::new(s.score.to_string()).size(18.0).color(theme::ACCENT);
+            let score = RichText::new(s.score.to_string())
+                .size(18.0)
+                .color(theme::accent());
             if widgets::player_row(ui, api, s.pdga_number, &s.name, &under, Some(score)).clicked() {
                 editor.open(Dialog::Score {
                     tournament: t.id,

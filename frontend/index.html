@@ -15,33 +15,46 @@
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link data-trunk rel="rust" data-bin="rustling_chains" data-wasm-opt="0" />
+  <script>
+    // The look that this browser used last
+    try {
+      const css = localStorage.getItem('theme-css');
+      if (css) document.documentElement.setAttribute('style', css);
+    } catch {}
+  </script>
   <style>
-    /* The same colours as src/theme.rs */
-    html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: #1a1611; }
-    body { font: 15px -apple-system, "Segoe UI", Roboto, sans-serif; color: #ece4d8; }
+    /* src/theme.rs sets these for the other themes */
+    :root { --page: #1a1611; --card: #26201a; --line: #40362a; --field: #14110d; --text: #ece4d8;
+      --muted: #a99c89; --accent: #ff9400; --on-accent: #000000; --error: #ff8a80; }
+    html, body { margin: 0; padding: 0; height: 100%; overflow: hidden; background: var(--page); }
+    body { font: 15px -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text); }
     canvas { width: 100%; height: 100%; display: block; }
-    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: #a99c89; }
+    /* links.rs lays it over the link under the mouse */
+    #link { position: fixed; z-index: 1; cursor: pointer; outline: none; }
+    #link[hidden] { display: none; }
+    @media (hover: none) { #link { display: none; } }
+    #loading { position: fixed; inset: 0; display: grid; place-items: center; color: var(--muted); }
     /* A real form over the canvas, so password managers can see and fill it. */
     #login-form { position: fixed; top: 120px; left: 50%; transform: translateX(-50%);
       box-sizing: border-box; width: min(340px, calc(100vw - 32px)); padding: 24px;
       display: flex; flex-direction: column; gap: 14px;
-      background: #26201a; border: 1px solid #40362a; border-radius: 12px; }
+      background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
     #login-form[hidden], #loading[hidden] { display: none; }
     #login-form img { display: block; margin: 0 auto; }
-    #login-form h1 { text-align: center; margin: 0; font-size: 20px; font-weight: 600; color: #ff9400; }
-    #login-form label { display: flex; flex-direction: column; gap: 5px; color: #a99c89; }
-    #login-form input { padding: 10px; border: 1px solid #40362a; border-radius: 7px;
-      background: #14110d; color: #ece4d8; font: inherit; font-size: 16px; }
-    #login-form input:focus-visible, #login-form button:focus-visible { outline: 2px solid #ff9400; outline-offset: 1px; }
+    #login-form h1 { text-align: center; margin: 0; font-size: 20px; font-weight: 600; color: var(--accent); }
+    #login-form label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); }
+    #login-form input { padding: 10px; border: 1px solid var(--line); border-radius: 7px;
+      background: var(--field); color: var(--text); font: inherit; font-size: 16px; }
+    #login-form input:focus-visible, #login-form button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
     #login-form .buttons { display: flex; gap: 10px; }
     #login-form button { flex: 1; padding: 11px; border: 0; border-radius: 7px; font: inherit;
-      font-weight: 600; cursor: pointer; background: #ff9400; color: #1a1611; }
-    #login-form button[value=register] { background: #40362a; color: #ece4d8; }
+      font-weight: 600; cursor: pointer; background: var(--accent); color: var(--on-accent); }
+    #login-form button[value=register] { background: var(--line); color: var(--text); }
     #login-form :disabled { opacity: .6; cursor: default; }
-    #login-form button.link { flex: none; padding: 4px; background: none; color: #a99c89;
+    #login-form button.link { flex: none; padding: 4px; background: none; color: var(--muted);
       font-weight: 400; text-decoration: underline; }
-    #login-form p { margin: 0; color: #ff8a80; }
-    #login-form p[role=status] { color: #ece4d8; }
+    #login-form p { margin: 0; color: var(--error); }
+    #login-form p[role=status] { color: var(--text); }
     #login-form:not([data-mode=register]) .email,
     #login-form[data-mode=forgot] .password,
     #login-form[data-mode=reset] .username,
@@ -69,6 +82,24 @@
         ['data-form-type', 'other']])
         agent.setAttribute(name, value);
     }).observe(document.body, { childList: true });
+  </script>
+  <a id="link" tabindex="-1" aria-hidden="true" target="_blank" rel="noopener" hidden></a>
+  <script>
+    // An ordinary click is still egui's; the browser takes the others.
+    {
+      const canvas = document.getElementById('canvas'), link = document.getElementById('link');
+      const ours = e => e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey);
+      const pass = e => canvas.dispatchEvent(new e.constructor(e.type, e));
+      link.addEventListener('pointerdown', e => { if (ours(e)) pass(e); });
+      link.addEventListener('mousedown', e => { if (ours(e)) e.preventDefault(); });
+      link.addEventListener('click', e => { if (ours(e)) e.preventDefault(); });
+      link.addEventListener('wheel', e => { e.preventDefault(); pass(e); }, { passive: false });
+      // The mouse is still over what egui has drawn when it is on the link.
+      document.addEventListener('mouseleave', e => {
+        if (e.target === canvas && e.relatedTarget === link) e.stopImmediatePropagation();
+      }, true);
+      link.addEventListener('mouseleave', e => { if (e.relatedTarget !== canvas) pass(e); });
+    }
   </script>
   <div id="loading">Loading…</div>
   <!-- login_form.rs sets data-mode: login, register, forgot or reset. The first

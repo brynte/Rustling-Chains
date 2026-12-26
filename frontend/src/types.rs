@@ -196,6 +196,8 @@ pub struct Me {
     pub admin: bool,
     /// Missing for accounts from before addresses were required.
     pub email: Option<String>,
+    /// The look that was chosen.
+    pub theme: Option<String>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
