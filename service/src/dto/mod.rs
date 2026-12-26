@@ -43,9 +43,10 @@ pub enum ExchangeWindowStatus {
 }
 impl ExchangeWindowStatus {
     pub async fn new(db: &impl ConnectionTrait, user_id: u32, tournament: u32) -> Result<Self, GenericError> {
-        if let Some(bids) = crate::rules::show(db, tournament as i32).await?.bids {
+        let tournament = crate::whole::holder(db, tournament as i32).await?.id;
+        if let Some(bids) = crate::rules::show(db, tournament).await?.bids {
             return Ok(
-                if super::exchange_windows::any_competitions_running(db, tournament as i32).await? {
+                if super::exchange_windows::any_competitions_running(db, tournament).await? {
                     Self::Closed
                 } else {
                     Self::Bids {
@@ -55,25 +56,24 @@ impl ExchangeWindowStatus {
             );
         }
         let allowed_to_exchange =
-            super::exchange_windows::is_user_allowed_to_exchange(db, user_id as i32, tournament as i32)
-                .await?;
+            super::exchange_windows::is_user_allowed_to_exchange(db, user_id as i32, tournament).await?;
         if allowed_to_exchange {
             Ok(Self::AllowedToExchange)
-        } else if !super::exchange_windows::any_competitions_running(db, tournament as i32).await? {
-            if let Some(time) = super::exchange_windows::see_when_users_can_exchange(db, tournament as i32)
+        } else if !super::exchange_windows::any_competitions_running(db, tournament).await? {
+            if let Some(time) = super::exchange_windows::see_when_users_can_exchange(db, tournament)
                 .await?
                 .into_iter()
                 .find(|(user, _)| user.user.id == user_id as i32)
                 .map(|(_, time)| time)
             {
                 // In a big tournament everyone may trade before the last ones' turn comes
-                let last = super::exchange_windows::last_window_opens_at(db, tournament as i32).await?;
+                let last = super::exchange_windows::last_window_opens_at(db, tournament).await?;
                 Ok(Self::AllowedToReorder {
                     window_opens_at: last.map_or(time, |last| time.min(last)),
                 })
             } else if let Some(time) =
                 // Without a draft everyone may trade from the evening before the first competition
-                super::exchange_windows::last_window_opens_at(db, tournament as i32).await?
+                super::exchange_windows::last_window_opens_at(db, tournament).await?
             {
                 Ok(Self::AllowedToReorder {
                     window_opens_at: time,
@@ -101,6 +101,9 @@ pub struct CreateTournament {
     /// `max_picks_per_user` is then for all divisions together
     #[serde(default)]
     pub shared_slots: bool,
+    /// For a sub-tournament, when the main one has the roster: how many count
+    #[serde(default)]
+    pub places: Vec<crate::whole::Places>,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Debug)]

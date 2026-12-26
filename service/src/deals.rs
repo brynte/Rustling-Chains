@@ -80,6 +80,7 @@ pub(crate) async fn picks_of(
     tournament_id: i32,
     user: i32,
 ) -> Result<Vec<fantasy_pick::Model>> {
+    let tournament_id = crate::whole::holder(db, tournament_id).await?.id;
     fantasy_pick::Entity::find()
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
         .filter(fantasy_pick::Column::User.eq(user))
@@ -93,6 +94,7 @@ pub(crate) async fn owner_of(
     tournament_id: i32,
     player: i32,
 ) -> Result<Option<i32>> {
+    let tournament_id = crate::whole::holder(db, tournament_id).await?.id;
     Ok(fantasy_pick::Entity::find()
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
         .filter(fantasy_pick::Column::Player.eq(player))

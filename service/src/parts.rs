@@ -26,6 +26,8 @@ pub struct Part {
 pub struct Parts {
     main: Part,
     subs: Vec<Part>,
+    /// The main tournament's roster is for all of them
+    whole_roster: bool,
 }
 
 impl From<fantasy_tournament::Model> for Part {
@@ -62,6 +64,7 @@ pub async fn show(db: &impl ConnectionTrait, id: i32) -> Result<Parts> {
     }
     let subs = subs_of(db, main.id).await?;
     Ok(Parts {
+        whole_roster: main.whole_roster,
         main: main.into(),
         subs: subs.into_iter().map(Part::from).collect(),
     })
@@ -147,6 +150,11 @@ pub async fn create(db: &DatabaseConnection, main_id: i32, new: CreateTournament
             id: NotSet,
             fantasy_tournament_id: Set(sub.id),
             division: Set(d.into()),
+            playing: Set(new
+                .places
+                .iter()
+                .find(|p| p.division == *d)
+                .map(|p| p.count.clamp(0, MAX_PICKS))),
         }
     }))
     .exec(&txn)

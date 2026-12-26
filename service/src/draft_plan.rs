@@ -106,7 +106,9 @@ pub(crate) async fn coming(
     }
     let Some(main) = t.parent_id else { return Ok(None) };
     match find(db, main).await? {
-        Some(row) if read(&row)?.settings.all_rosters => Ok(usable(row)),
+        Some(row) if read(&row)?.settings.all_rosters || crate::whole::is_elsewhere(db, t.id).await? => {
+            Ok(usable(row))
+        }
         _ => Ok(None),
     }
 }

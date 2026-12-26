@@ -258,7 +258,7 @@ pub(crate) async fn for_player(
     if !crate::player_exists(db, player).await {
         return Err(crate::error::PlayerError::NotFound.into());
     }
-    let has = of_tournaments(db, vec![tournament_id]).await?;
+    let has = of_tournaments(db, crate::whole::ids(db, tournament_id).await?).await?;
     let mut found = of_player(db, player).await?;
     // Whoever is in a roster stays in the division they were picked in
     let picked = fantasy_pick::Entity::find()

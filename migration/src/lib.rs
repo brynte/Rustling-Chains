@@ -35,6 +35,7 @@ mod m20261226_160000_broadcasts;
 mod m20261226_170000_draft_notes;
 mod m20261226_170000_rankings;
 mod m20261226_180000_player_countries;
+mod m20261226_190000_whole_roster;
 mod macros;
 
 pub struct Migrator;
@@ -78,6 +79,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_170000_draft_notes::Migration),
             Box::new(m20261226_170000_rankings::Migration),
             Box::new(m20261226_180000_player_countries::Migration),
+            Box::new(m20261226_190000_whole_roster::Migration),
         ]
     }
 }

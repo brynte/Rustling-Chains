@@ -23,6 +23,8 @@ pub struct Model {
     pub notice: Option<String>,
     pub notice_at: Option<DateTimeWithTimeZone>,
     pub bids_decided_at: Option<DateTimeWithTimeZone>,
+    /// The picks here are also for the sub-tournaments, in order of priority
+    pub whole_roster: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -10,6 +10,7 @@ use crate::error::GenericError;
 use crate::get_competitions_in_fantasy_tournament;
 use crate::registration;
 use crate::rules::{self, Rules};
+use crate::whole::{self, Group};
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
 use entity::sea_orm_active_enums::{CompetitionStatus, FantasyTournamentInvitationStatus};
 use entity::{
@@ -61,6 +62,11 @@ pub struct TournamentStatus {
     /// PDGA tells who is
     not_playing: Vec<Named>,
     rules: Rules,
+    /// Where the roster is: here or in the main tournament
+    roster_in: i32,
+    /// How many count in the competitions of each tournament, when there is one
+    /// roster for all
+    groups: Vec<Group>,
 }
 
 /// The next one from today on. A competition that never started does not count.
@@ -140,8 +146,23 @@ pub(crate) async fn not_playing(
     else {
         return Ok(Vec::new());
     };
-    let mut absent: Vec<i32> = crate::deals::picks_of(db, tournament_id, user_id)
-        .await?
+    let mut picks = crate::deals::picks_of(db, tournament_id, user_id).await?;
+    if let Some(limits) = whole::limits_in(db, tournament_id, next.competition_id).await? {
+        // It matters only where there are fewer than could count
+        let playing = |division| {
+            let them = picks
+                .iter()
+                .filter(|p| Division::from(p.division.clone()) == division);
+            them.filter(|p| next.has(p.player, division)).count() as i32
+        };
+        let short: Vec<Division> = limits
+            .into_iter()
+            .filter(|(d, count)| playing(*d) < *count)
+            .map(|(d, _)| d)
+            .collect();
+        picks.retain(|p| short.contains(&p.division.clone().into()));
+    }
+    let mut absent: Vec<i32> = picks
         .into_iter()
         .filter(|p| !next.has(p.player, p.division.clone().into()))
         .map(|p| p.player)
@@ -176,7 +197,20 @@ pub async fn of_tournament(
         .await
         .map_err(db_error)?
         .ok_or(GenericError::NotFound("No such tournament"))?;
-    let competitions = get_competitions_in_fantasy_tournament(db, tournament_id, false).await?;
+    let holder = whole::holder(db, tournament_id).await?;
+    let elsewhere = holder.id != tournament_id;
+    let all = whole::competitions(db, tournament_id).await?;
+    let competitions = if elsewhere {
+        get_competitions_in_fantasy_tournament(db, tournament_id, false).await?
+    } else {
+        all.clone()
+    };
+    let mut rules = rules::of(&tournament);
+    if elsewhere {
+        // Both are about the roster
+        rules.bids = None;
+        rules.trades = false;
+    }
     let member = members(db, tournament_id).await?.contains(&user_id);
     Ok(TournamentStatus {
         member,
@@ -185,12 +219,13 @@ pub async fn of_tournament(
         window: ExchangeWindowStatus::new(db, user_id as u32, tournament_id as u32).await?,
         opens_after_draft: crate::exchange_windows::waits_for_first_competition(db, tournament_id).await?
             && !crate::draft::is_done(db, tournament_id).await?,
-        running: competitions
+        running: all
             .iter()
             .find(|c| c.status == CompetitionStatus::Running)
             .map(|c| c.name.trim().to_owned()),
         next: next_of(&competitions, Utc::now()),
-        missing: if member {
+        // Told once, in the main tournament
+        missing: if member && !elsewhere {
             missing(db, &tournament, user_id).await?
         } else {
             Vec::new()
@@ -200,10 +235,16 @@ pub async fn of_tournament(
         } else {
             Vec::new()
         },
-        rules: rules::of(&tournament),
+        rules,
+        groups: if holder.whole_roster {
+            whole::groups(db, &holder).await?
+        } else {
+            Vec::new()
+        },
+        roster_in: holder.id,
         tournament_id,
         parent_id: tournament.parent_id,
-        shared_slots: tournament.shared_slots,
+        shared_slots: holder.shared_slots,
         name: tournament.name,
     })
 }

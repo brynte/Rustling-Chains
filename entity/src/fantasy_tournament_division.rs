@@ -10,6 +10,8 @@ pub struct Model {
     pub id: i32,
     pub fantasy_tournament_id: i32,
     pub division: Division,
+    /// How many count in a competition, when there is one roster for all
+    pub playing: Option<i32>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

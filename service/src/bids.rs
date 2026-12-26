@@ -59,6 +59,7 @@ pub(crate) fn next_time(rules: &BidRules) -> Option<DateTime<Utc>> {
 }
 
 async fn rules_of(db: &impl ConnectionTrait, id: i32) -> Result<(fantasy_tournament::Model, BidRules)> {
+    crate::whole::require_own(db, id).await?;
     let t = rules::find(db, id).await?;
     let bids = rules::of(&t).bids.ok_or(GenericError::Conflict(
         "Free players are not won by bids in this tournament",
@@ -243,6 +244,9 @@ pub async fn withdraw(db: &impl ConnectionTrait, id: i32, user: i32, bid_id: i32
 
 /// Called every minute.
 pub(crate) async fn look_at(db: &DatabaseConnection, t: &fantasy_tournament::Model) -> Result<()> {
+    if crate::whole::is_elsewhere(db, t.id).await? {
+        return Ok(());
+    }
     let Some(rules) = rules::of(t).bids else {
         return Ok(());
     };

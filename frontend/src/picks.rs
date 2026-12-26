@@ -211,14 +211,18 @@ impl PicksPage {
                 )
             );
         let can_trade = window == Some(&ExchangeWindow::AllowedToExchange);
-        self.list(ui, cx, own, editable, can_trade);
+        let whole = self.status.ok().is_some_and(|s| !s.groups.is_empty());
+        if let Some(status) = self.status.ok().filter(|_| whole) {
+            crate::whole_roster::explain(ui, status);
+        }
+        self.list(ui, cx, own, editable, can_trade, whole);
         if own {
             self.buttons(ui, cx, editable, can_trade);
         }
         self.add_dialog(ui.ctx(), cx);
     }
 
-    fn list(&mut self, ui: &mut Ui, cx: &mut Cx, own: bool, editable: bool, can_trade: bool) {
+    fn list(&mut self, ui: &mut Ui, cx: &mut Cx, own: bool, editable: bool, can_trade: bool, whole: bool) {
         let count = self.draft.len();
         let all = self.division.is_none();
         let mut swap = None;
@@ -265,7 +269,8 @@ impl PicksPage {
                                     None => "Unknown player",
                                 };
                                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
-                                let mut under = format!("Slot {}", pick.slot);
+                                let word = if whole { "Priority" } else { "Slot" };
+                                let mut under = format!("{word} {}", pick.slot);
                                 if let Some(d) = pick.division.filter(|_| all && same) {
                                     under += &format!(" · {}", d.label());
                                 }

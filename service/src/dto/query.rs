@@ -255,6 +255,8 @@ impl CompetitionInfo {
             .into();
         let lineups = crate::lineup::lock(db, id, self.competition_id as i32, &rules).await?;
         let holes = self.hole_counts();
+        let holder = crate::whole::holder(db, id).await?;
+        let limits = crate::whole::limits(db, id).await?;
 
         // The placement, and how many share it. Only the division that somebody was
         // picked in counts
@@ -275,7 +277,7 @@ impl CompetitionInfo {
 
         let mut groups: BTreeMap<(i32, Option<Division>), Vec<fantasy_pick::Model>> = BTreeMap::new();
         for pick in fantasy_pick::Entity::find()
-            .filter(fantasy_pick::Column::FantasyTournamentId.eq(id))
+            .filter(fantasy_pick::Column::FantasyTournamentId.eq(holder.id))
             .all(db)
             .await
             .map_err(|_| GenericError::UnknownError("Unable to read the picks"))?
@@ -283,7 +285,7 @@ impl CompetitionInfo {
             let division = Division::from(pick.division.clone());
             if played.contains_key(&(pick.player, division)) {
                 // Those who share slots are looked at together
-                let group = (!tournament.shared_slots).then_some(division);
+                let group = (!holder.shared_slots).then_some(division);
                 groups.entry((pick.user, group)).or_default().push(pick);
             }
         }
@@ -292,6 +294,7 @@ impl CompetitionInfo {
         for ((user, _), picks) in groups {
             let lineup = lineups.get(&user).copied().unwrap_or_default();
             let amount = picks.len() as i32;
+            let chosen = limits.as_ref().map(|l| crate::whole::counting(&picks, l));
             for pick in picks {
                 let (placement, tied_with) = played[&(pick.player, pick.division.clone().into())];
                 let multiplier = lineup.multiplier(pick.player, &rules);
@@ -305,12 +308,15 @@ impl CompetitionInfo {
                     tied_with,
                     multiplier,
                     counts: lineup.bench_counts()
-                        || crate::roster::counts(
-                            pick.pick_number,
-                            tournament.max_picks_per_user,
-                            tournament.bench_size,
-                            amount,
-                        ),
+                        || match &chosen {
+                            Some(chosen) => chosen.contains(&pick.id),
+                            None => crate::roster::counts(
+                                pick.pick_number,
+                                tournament.max_picks_per_user,
+                                tournament.bench_size,
+                                amount,
+                            ),
+                        },
                 });
             }
         }

@@ -400,6 +400,8 @@ mod tests {
                 }],
                 not_playing: Vec::new(),
                 rules: Default::default(),
+                roster_in: 1,
+                groups: Vec::new(),
             }
         };
         assert!(describe(&status(48)).color == theme::good());

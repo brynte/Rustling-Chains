@@ -53,6 +53,7 @@ fn list(json: &str) -> Vec<i32> {
 }
 
 async fn tournament(db: &impl ConnectionTrait, id: i32) -> Result<fantasy_tournament::Model> {
+    crate::whole::require_own(db, id).await?;
     let t = rules::find(db, id).await?;
     if !rules::of(&t).trades {
         return Err(GenericError::Conflict(

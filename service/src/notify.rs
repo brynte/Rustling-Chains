@@ -108,6 +108,11 @@ async fn look(db: &DatabaseConnection) -> Result<()> {
 async fn look_at(db: &DatabaseConnection, t: &fantasy_tournament::Model) -> Result<()> {
     let competitions = get_competitions_in_fantasy_tournament(db, t.id, false).await?;
     crate::report::look_at(db, t, &competitions).await?;
+    if crate::whole::is_elsewhere(db, t.id).await? {
+        // Everything about the roster is told in the main tournament
+        return Ok(());
+    }
+    let competitions = crate::whole::competitions(db, t.id).await?;
     // The draft fills the rosters, and nobody can trade beside it
     if crate::draft::require_none(db, t.id).await.is_err() {
         return Ok(());

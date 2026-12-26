@@ -5,6 +5,7 @@ use crate::dto::{CompetitionInfo, CompetitionLevel, Division, FantasyPick, Invit
 use crate::error::GenericError;
 use crate::parts;
 use crate::query::get_fantasy_tournament_model;
+use crate::whole::{self, Group};
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use entity::sea_orm_active_enums::{
     CompetitionStatus as DbCompetitionStatus, FantasyTournamentInvitationStatus,
@@ -16,7 +17,7 @@ use sea_orm::sea_query::Expr;
 use sea_orm::ActiveValue::{NotSet, Set};
 use sea_orm::{
     ActiveModelTrait, ColumnTrait, ConnectionTrait, DatabaseConnection, DatabaseTransaction, DbErr,
-    EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, SqlErr, TransactionTrait,
+    EntityTrait, IntoActiveModel, QueryFilter, QueryOrder, SqlErr, Statement, TransactionTrait,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -170,6 +171,15 @@ pub struct TournamentSettings {
     #[serde(default)]
     shared_slots: Option<bool>,
     divisions: Vec<Division>,
+    /// One roster here for the sub-tournaments too. None changes nothing
+    #[serde(default)]
+    whole_roster: Option<bool>,
+    /// How many count in the competitions of each tournament with one roster
+    #[serde(default)]
+    groups: Vec<Group>,
+    /// The roster is that of the main tournament. Only told
+    #[serde(default)]
+    in_main: bool,
     /// Whether to remove the picks whose slot or division disappears
     #[serde(default)]
     remove_picks: bool,
@@ -567,6 +577,12 @@ pub async fn delete_user(db: &DatabaseConnection, me: i32, id: i32) -> Result<()
 
 pub async fn tournament_settings(db: &impl ConnectionTrait, id: i32) -> Result<TournamentSettings> {
     let tournament = find_tournament(db, id).await?;
+    let in_main = whole::is_elsewhere(db, id).await?;
+    let groups = if tournament.parent_id.is_none() {
+        whole::groups(db, &tournament).await?
+    } else {
+        Vec::new()
+    };
     let divisions: Vec<Division> = fantasy_tournament_division::Entity::find()
         .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(id))
         .all(db)
@@ -587,6 +603,9 @@ pub async fn tournament_settings(db: &impl ConnectionTrait, id: i32) -> Result<T
             .copied()
             .filter(|d| divisions.contains(d))
             .collect(),
+        whole_roster: Some(tournament.whole_roster),
+        groups,
+        in_main,
         remove_picks: false,
     })
 }
@@ -630,8 +649,18 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
             "A sub-tournament has the same owner as its main tournament. Change it there",
         ));
     }
-    let shared = new.shared_slots.unwrap_or(tournament.shared_slots);
+    let whole_roster = new.whole_roster.unwrap_or(tournament.whole_roster) && tournament.parent_id.is_none();
+    let bench_size = if whole_roster { 0 } else { new.bench_size };
+    let shared = whole_roster || new.shared_slots.unwrap_or(tournament.shared_slots);
     let renumber = shared != tournament.shared_slots;
+    let mut allowed = divisions.clone();
+    if whole_roster {
+        let subs: Vec<i32> = parts::subs_of(&txn, id).await?.iter().map(|t| t.id).collect();
+        allowed.extend(crate::divisions::of_tournaments(&txn, subs).await?);
+    }
+    if tournament.parent_id.is_none() {
+        change_groups(&txn, &tournament, whole_roster, &new).await?;
+    }
     let mut tournament = tournament.into_active_model();
     find_user(&txn, new.owner_id).await?;
     let mut picks = fantasy_pick::Entity::find()
@@ -642,7 +671,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     if new.remove_picks {
         let (fit, gone): (Vec<_>, Vec<_>) = picks.into_iter().partition(|p| {
             (renumber || p.pick_number <= new.max_picks_per_user)
-                && divisions.contains(&p.division.clone().into())
+                && allowed.contains(&p.division.clone().into())
         });
         picks = fit;
         fantasy_pick::Entity::delete_many()
@@ -658,7 +687,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     }
     if picks
         .iter()
-        .any(|p| !divisions.contains(&p.division.clone().into()))
+        .any(|p| !allowed.contains(&p.division.clone().into()))
     {
         return Err(GenericError::Conflict(
             "Someone has a pick in a division that would disappear. Remove it first",
@@ -666,8 +695,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     }
 
     if renumber {
-        let gone =
-            crate::roster::renumber(&txn, picks, shared, new.max_picks_per_user, new.bench_size).await?;
+        let gone = crate::roster::renumber(&txn, picks, shared, new.max_picks_per_user, bench_size).await?;
         if !gone.is_empty() && !new.remove_picks {
             return Err(GenericError::Conflict(
                 "Someone has more picks than there would be room for. Remove them first",
@@ -684,9 +712,22 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     tournament.owner = Set(new.owner_id);
     tournament.shared_slots = Set(shared);
     tournament.max_picks_per_user = Set(new.max_picks_per_user);
-    tournament.bench_size = Set(new.bench_size);
+    tournament.bench_size = Set(bench_size);
+    tournament.whole_roster = Set(whole_roster);
     tournament.update(&txn).await.map_err(db_error)?;
 
+    let mut playing: HashMap<Division, i32> = fantasy_tournament_division::Entity::find()
+        .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(id))
+        .all(&txn)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .filter_map(|d| Some((d.division.into(), d.playing?)))
+        .collect();
+    if whole_roster {
+        let own = new.groups.iter().filter(|g| g.tournament_id == id);
+        playing.extend(own.flat_map(|g| &g.places).map(|p| (p.division, p.count)));
+    }
     fantasy_tournament_division::Entity::delete_many()
         .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(id))
         .exec(&txn)
@@ -697,6 +738,7 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
             id: NotSet,
             fantasy_tournament_id: Set(id),
             division: Set(d.into()),
+            playing: Set(playing.get(d).copied()),
         }
     }))
     .exec(&txn)
@@ -710,6 +752,98 @@ pub async fn update_tournament(db: &DatabaseConnection, id: i32, new: Tournament
     parts::sync(&txn, id).await?;
     refresh_bench(&txn, id).await?;
     commit(txn).await
+}
+
+/// Begins or ends having one roster for the main tournament and its parts, and
+/// sets how many count in the parts.
+async fn change_groups(
+    txn: &DatabaseTransaction,
+    main: &fantasy_tournament::Model,
+    whole_roster: bool,
+    new: &TournamentSettings,
+) -> Result<()> {
+    let old = whole::groups(txn, main).await?;
+    let places = |groups: &[Group], id: i32| {
+        let of = groups.iter().filter(|g| g.tournament_id == id);
+        of.flat_map(|g| g.places.clone())
+            .map(|p| (p.division, p.count))
+            .collect::<HashMap<_, _>>()
+    };
+    let wanted = new.groups.iter().flat_map(|g| &g.places);
+    if whole_roster && wanted.clone().any(|p| !(0..=MAX_PICKS).contains(&p.count)) {
+        return Err(GenericError::BadRequest(
+            "How many count must be between 0 and 50",
+        ));
+    }
+    let begins = whole_roster && !main.whole_roster;
+    let other_places = whole_roster
+        && old.iter().any(|g| {
+            let before = places(&old, g.tournament_id);
+            places(&new.groups, g.tournament_id)
+                .iter()
+                .any(|(d, n)| before.get(d) != Some(n))
+        });
+    if whole_roster != main.whole_roster || other_places {
+        for g in &old {
+            let on = crate::exchange_windows::any_competitions_running(txn, g.tournament_id).await?;
+            if on {
+                return Err(GenericError::Conflict(
+                    "A competition is being played. Change who counts when it is over",
+                ));
+            }
+        }
+    }
+    let subs: Vec<i32> = old
+        .iter()
+        .map(|g| g.tournament_id)
+        .filter(|t| *t != main.id)
+        .collect();
+    if begins {
+        for sub in &subs {
+            crate::draft::require_none(txn, *sub).await?;
+        }
+        let picks = fantasy_pick::Entity::delete_many()
+            .filter(fantasy_pick::Column::FantasyTournamentId.is_in(subs.clone()))
+            .exec(txn)
+            .await
+            .map_err(db_error)?;
+        if picks.rows_affected > 0 && !new.remove_picks {
+            return Err(GenericError::Conflict(
+                "There are picks in the sub-tournaments. They have to be removed for one roster for all",
+            ));
+        }
+        // They were about rosters that no longer are
+        for sql in [
+            "UPDATE bid SET status = 'withdrawn' WHERE status = 'open' AND fantasy_tournament_id = $1",
+            "UPDATE trade_offer SET status = 'withdrawn' WHERE status = 'open' AND fantasy_tournament_id = $1",
+            "DELETE FROM planned_draft WHERE fantasy_tournament_id = $1",
+        ] {
+            for sub in &subs {
+                txn.execute(Statement::from_sql_and_values(
+                    txn.get_database_backend(),
+                    sql,
+                    [(*sub).into()],
+                ))
+                .await
+                .map_err(db_error)?;
+            }
+        }
+    }
+    if whole_roster {
+        for sub in subs {
+            for (division, count) in places(&new.groups, sub) {
+                let division: sea_orm_active_enums::Division = division.into();
+                fantasy_tournament_division::Entity::update_many()
+                    .col_expr(fantasy_tournament_division::Column::Playing, Expr::value(count))
+                    .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(sub))
+                    .filter(fantasy_tournament_division::Column::Division.eq(division))
+                    .exec(txn)
+                    .await
+                    .map_err(db_error)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Marks the picks in the last slots as benched, and no others.
@@ -870,6 +1004,7 @@ pub async fn remove_member(db: &DatabaseConnection, tournament_id: i32, user_id:
 pub async fn set_pick(db: &DatabaseConnection, tournament_id: i32, pick: SetPick) -> Result<()> {
     let txn = begin(db).await?;
     let tournament = find_tournament(&txn, tournament_id).await?;
+    whole::require_own(&txn, tournament_id).await?;
     require_member(&txn, tournament_id, pick.user_id).await?;
     crate::draft::require_none(&txn, tournament_id).await?;
     if !(1..=tournament.max_picks_per_user).contains(&pick.slot) {
@@ -886,7 +1021,10 @@ pub async fn set_pick(db: &DatabaseConnection, tournament_id: i32, pick: SetPick
     };
     let division: sea_orm_active_enums::Division = pick_division.into();
     let has_division = fantasy_tournament_division::Entity::find()
-        .filter(fantasy_tournament_division::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(
+            fantasy_tournament_division::Column::FantasyTournamentId
+                .is_in(whole::ids(&txn, tournament_id).await?),
+        )
         .filter(fantasy_tournament_division::Column::Division.eq(division))
         .one(&txn)
         .await

@@ -7,11 +7,11 @@ use crate::draft_plan::{self, Plan};
 use crate::draft_rules::{enough, Draft, DraftSettings, DraftStatus, OrderBy, Roster};
 use crate::dto::Division;
 use crate::error::GenericError;
+use crate::get_user_participants_in_tournament;
 use crate::notify::{tell, News};
 use crate::parts;
 use crate::status::{full_name, members};
-use crate::{get_competitions_in_fantasy_tournament, get_user_participants_in_tournament};
-use crate::{player_places, pool, registration};
+use crate::{player_places, pool, registration, whole};
 use chrono::{Duration, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
 use entity::{
@@ -61,6 +61,15 @@ async fn divisions(db: &impl ConnectionTrait, id: i32) -> Result<Vec<Division>> 
         .collect())
 }
 
+/// Also those of the sub-tournaments when the roster is for them too.
+async fn roster_divisions(db: &impl ConnectionTrait, t: &fantasy_tournament::Model) -> Result<Vec<Division>> {
+    if t.whole_roster {
+        crate::divisions::of_tournaments(db, whole::ids(db, t.id).await?).await
+    } else {
+        divisions(db, t.id).await
+    }
+}
+
 /// What the rest of the app shows about a draft that is going on.
 #[derive(Serialize, JsonSchema, Debug)]
 pub struct DraftNow {
@@ -101,6 +110,9 @@ async fn going_on(db: &impl ConnectionTrait, id: i32) -> Result<Option<draft::Mo
     let Some(row) = running(main).await.map_err(db_error)? else {
         return Ok(None);
     };
+    if whole::is_elsewhere(db, id).await? {
+        return Ok(Some(row));
+    }
     let d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
     Ok(d.subs.iter().any(|r| r.tournament == id).then_some(row))
 }
@@ -108,6 +120,7 @@ async fn going_on(db: &impl ConnectionTrait, id: i32) -> Result<Option<draft::Mo
 /// Whether the rosters of this tournament have been filled in a draft: its own,
 /// or its main tournament's.
 pub(crate) async fn is_done(db: &impl ConnectionTrait, id: i32) -> Result<bool> {
+    let id = whole::holder(db, id).await?.id;
     let main = tournament(db, id).await?.parent_id;
     // A draft of an earlier season does not count
     let since = past_season::Entity::find()
@@ -171,8 +184,10 @@ async fn rosters(
     settings: &DraftSettings,
 ) -> Result<(Roster, Vec<Roster>)> {
     let id = t.id;
+    whole::require_own(txn, id).await?;
     let mut subs = Vec::new();
-    if settings.all_rosters {
+    // With one roster for all, the sub-tournaments have none of their own
+    if settings.all_rosters && !t.whole_roster {
         for sub in parts::subs_of(txn, id).await? {
             require_none(txn, sub.id).await?;
             subs.push(Roster {
@@ -190,7 +205,7 @@ async fn rosters(
         tournament: id,
         slots: t.max_picks_per_user,
         shared: t.shared_slots,
-        divisions: divisions(txn, id).await?,
+        divisions: roster_divisions(txn, t).await?,
     };
     let size = std::iter::once(&main).chain(&subs).map(Roster::size).sum();
     settings.check(size)?;
@@ -220,11 +235,12 @@ async fn start_with(db: &DatabaseConnection, id: i32, new: StartDraft, planned: 
     let txn = begin(db).await?;
     require_none(&txn, id).await?;
     let t = tournament(&txn, id).await?;
+    settings.all_rosters &= !t.whole_roster;
     let (main, subs) = rosters(&txn, &t, &settings).await?;
     let rosters: Vec<&Roster> = std::iter::once(&main).chain(&subs).collect();
     let tournaments: Vec<i32> = rosters.iter().map(|r| r.tournament).collect();
     for &tournament in &tournaments {
-        let running = get_competitions_in_fantasy_tournament(&txn, tournament, false)
+        let running = whole::competitions(&txn, tournament)
             .await?
             .iter()
             .any(|c| c.status == CompetitionStatus::Running);
@@ -713,14 +729,19 @@ pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Draft
         None => None,
     };
     let mut rosters = Vec::new();
-    for t in std::iter::once(t).chain(parts::subs_of(db, id).await?) {
+    let subs = if t.whole_roster {
+        Vec::new()
+    } else {
+        parts::subs_of(db, id).await?
+    };
+    for t in std::iter::once(t).chain(subs) {
         rosters.push(
             roster(
                 db,
                 &t,
                 t.max_picks_per_user,
                 t.shared_slots,
-                divisions(db, t.id).await?,
+                roster_divisions(db, &t).await?,
             )
             .await?,
         );

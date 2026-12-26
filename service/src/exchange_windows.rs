@@ -1,11 +1,7 @@
-use crate::query::get_fantasy_tournament_model;
-use crate::{
-    error::GenericError, get_competitions_in_fantasy_tournament, get_user_participants_in_tournament,
-};
+use crate::{error::GenericError, get_user_participants_in_tournament, whole};
 use chrono::{DateTime, Days, Duration, FixedOffset, Timelike};
 use chrono_tz::Tz;
 use entity::sea_orm_active_enums::CompetitionStatus;
-use rocket::error;
 use sea_orm::prelude::Time;
 use sea_orm::ConnectionTrait;
 use std::ops::Add;
@@ -15,19 +11,16 @@ pub async fn is_user_allowed_to_exchange(
     user_id: i32,
     tournament_id: i32,
 ) -> Result<bool, GenericError> {
-    if let Some(tournament) = get_fantasy_tournament_model(db, tournament_id).await? {
-        let users = see_which_users_can_exchange(db, &tournament).await?;
-        Ok(!any_competitions_running(db, tournament.id).await? && users.iter().any(|u| u.user.id == user_id))
-    } else {
-        Err(GenericError::NotFound("Tournament not found"))
-    }
+    let tournament = whole::holder(db, tournament_id).await?;
+    let users = see_which_users_can_exchange(db, &tournament).await?;
+    Ok(!any_competitions_running(db, tournament.id).await? && users.iter().any(|u| u.user.id == user_id))
 }
 
 pub async fn any_competitions_running(
     db: &impl ConnectionTrait,
     tournament_id: i32,
 ) -> Result<bool, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament_id, false).await?;
+    let comps = whole::competitions(db, tournament_id).await?;
     Ok(comps.iter().any(|c| c.status == CompetitionStatus::Running))
 }
 
@@ -74,33 +67,29 @@ pub(crate) async fn waits_for_first_competition(
     db: &impl ConnectionTrait,
     tournament_id: i32,
 ) -> Result<bool, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament_id, false).await?;
+    let comps = whole::competitions(db, tournament_id).await?;
     Ok(!comps
         .iter()
         .any(|c| c.status == CompetitionStatus::Running || c.ended_at.is_some()))
 }
 
 pub async fn has_exchange_begun(db: &impl ConnectionTrait, tournament_id: i32) -> Result<bool, GenericError> {
-    if let Some(tournament) = get_fantasy_tournament_model(db, tournament_id).await? {
-        if crate::rules::of(&tournament).bids.is_some() {
-            // Those one has can always change places, except during competitions
-            return Ok(!any_competitions_running(db, tournament_id).await?);
-        }
-        let first_exchange_window = get_first_exchange_window_time(db, &tournament).await?;
-        error!("{:#?}", &first_exchange_window);
-        Ok(first_exchange_window
-            .map(|x| x < chrono::Utc::now())
-            .unwrap_or(false))
-    } else {
-        Err(GenericError::NotFound("Tournament not found"))
+    let tournament = whole::holder(db, tournament_id).await?;
+    if crate::rules::of(&tournament).bids.is_some() {
+        // Those one has can always change places, except during competitions
+        return Ok(!any_competitions_running(db, tournament_id).await?);
     }
+    let first_exchange_window = get_first_exchange_window_time(db, &tournament).await?;
+    Ok(first_exchange_window
+        .map(|x| x < chrono::Utc::now())
+        .unwrap_or(false))
 }
 
 async fn get_first_exchange_window_time(
     db: &impl ConnectionTrait,
     tournament: &entity::fantasy_tournament::Model,
 ) -> Result<Option<DateTime<FixedOffset>>, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament.id, false).await?;
+    let comps = whole::competitions(db, tournament.id).await?;
 
     if comps.iter().any(|c| c.status == CompetitionStatus::Running) {
         Ok(None)
@@ -125,9 +114,7 @@ pub async fn last_window_opens_at(
     db: &impl ConnectionTrait,
     tournament_id: i32,
 ) -> Result<Option<DateTime<FixedOffset>>, GenericError> {
-    let tournament = get_fantasy_tournament_model(db, tournament_id)
-        .await?
-        .ok_or(GenericError::NotFound("Tournament not found"))?;
+    let tournament = whole::holder(db, tournament_id).await?;
     last_possible_exchange_window_time(db, &tournament).await
 }
 
@@ -150,7 +137,7 @@ async fn next_competition_beginning(
     db: &impl ConnectionTrait,
     tournament: &entity::fantasy_tournament::Model,
 ) -> Result<Option<DateTime<FixedOffset>>, GenericError> {
-    let comps = get_competitions_in_fantasy_tournament(db, tournament.id, false).await?;
+    let comps = whole::competitions(db, tournament.id).await?;
     let next_competition = comps
         .iter()
         .filter(|comp| comp.status == CompetitionStatus::NotStarted)
@@ -162,9 +149,7 @@ pub async fn see_when_users_can_exchange(
     db: &impl ConnectionTrait,
     tournament: i32,
 ) -> Result<Vec<(crate::dto::UserWithScore, DateTime<FixedOffset>)>, GenericError> {
-    let tournament = get_fantasy_tournament_model(db, tournament)
-        .await?
-        .ok_or(GenericError::NotFound("Tournament not found"))?;
+    let tournament = whole::holder(db, tournament).await?;
     let first_exchange_window = get_first_exchange_window_time(db, &tournament).await?;
 
     let mut users = get_sorted_users(db, tournament.id).await?;

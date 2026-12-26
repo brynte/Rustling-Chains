@@ -43,6 +43,7 @@ pub mod scoring;
 pub mod season;
 pub mod status;
 pub mod trades;
+pub mod whole;
 
 pub use mutation::*;
 pub use query::*;

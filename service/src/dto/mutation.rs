@@ -129,6 +129,7 @@ impl FantasyTournamentDivs {
         let txn = db.begin().await?;
         for div in divisions {
             let div = fantasy_tournament_division::ActiveModel {
+                playing: NotSet,
                 id: NotSet,
                 fantasy_tournament_id: Set(tournament_id),
                 division: Set((&div).into()),

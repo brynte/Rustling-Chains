@@ -7,6 +7,7 @@ use crate::admin::{begin, commit, db_error};
 use crate::dto::{Division, FantasyPick, FantasyPicks};
 use crate::error::GenericError;
 use crate::status::members;
+use crate::whole;
 use entity::prelude::Player;
 use entity::{fantasy_pick, fantasy_tournament};
 use sea_orm::sea_query::Expr;
@@ -37,6 +38,7 @@ pub async fn show(
     user_id: i32,
     requester: i32,
 ) -> Result<FantasyPicks> {
+    let tournament_id = whole::holder(db, tournament_id).await?.id;
     let picks = fantasy_pick::Entity::find()
         .find_also_related(Player)
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
@@ -73,6 +75,7 @@ pub async fn save(
     may_move: bool,
 ) -> Result<()> {
     let txn = begin(db).await?;
+    let tournament_id = whole::holder(&txn, tournament_id).await?.id;
     require_shared(&txn, tournament_id).await?;
     crate::draft::require_none(&txn, tournament_id).await?;
     if !members(&txn, tournament_id).await?.contains(&user_id) {

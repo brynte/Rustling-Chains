@@ -56,7 +56,11 @@ impl TournamentsPage {
         ui.horizontal_wrapped(|ui| {
             ui.heading("Tournaments");
             if ui.add(widgets::primary_button("New tournament")).clicked() {
-                self.create = Some(CreateDialog::new("New tournament", "/fantasy-tournament".into()));
+                self.create = Some(CreateDialog::new(
+                    "New tournament",
+                    "/fantasy-tournament".into(),
+                    false,
+                ));
             }
             if ui.button("Refresh").clicked() {
                 self.list.reload(cx.api.get(LIST));

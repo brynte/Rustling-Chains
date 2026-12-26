@@ -34,6 +34,7 @@ impl FantasyPick {
         tournament_id: i32,
         div: Division,
     ) -> Result<(), GenericError> {
+        crate::whole::require_own(db, tournament_id).await?;
         let can_be = crate::divisions::for_player(db, self.pdga_number, tournament_id).await?;
         if !can_be.contains(&div) {
             return Err(GenericError::Conflict("Player division does not match division"));

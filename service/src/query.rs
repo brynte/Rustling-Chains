@@ -40,7 +40,9 @@ pub async fn authenticate(db: &DatabaseConnection, username: String, auth: Auth)
                     .filter(user_authentication::Column::UserId.eq(user.id))
                     .one(db)
                     .await?;
-                let Some(user_auth) = user_auth else { return Ok(false) };
+                let Some(user_auth) = user_auth else {
+                    return Ok(false);
+                };
                 let hashed = &user_auth.hashed_password;
                 let right = crate::password::matches(&password, hashed).await;
                 if right {
@@ -412,8 +414,9 @@ pub async fn get_all_user_picks_in_fantasy_tournament(
     db: &impl ConnectionTrait,
     tournament_id: i32,
 ) -> Result<Vec<(dto::User, dto::FantasyPick)>, GenericError> {
+    let holder = crate::whole::holder(db, tournament_id).await?.id;
     let picks = FantasyPick::find()
-        .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(fantasy_pick::Column::FantasyTournamentId.eq(holder))
         .all(db)
         .await
         .map_err(|e| {
@@ -444,18 +447,7 @@ pub async fn get_all_user_picks_in_fantasy_tournament(
 }
 
 pub async fn max_picks(db: &impl ConnectionTrait, tournament_id: i32) -> Result<i32, GenericError> {
-    let tournament = FantasyTournament::find_by_id(tournament_id)
-        .one(db)
-        .await
-        .map_err(|e| {
-            error!("Error while getting tournament: {:#?}", e);
-            GenericError::UnknownError("Unknown error while getting tournament")
-        })?;
-    if let Some(tournament) = tournament {
-        Ok(tournament.max_picks_per_user)
-    } else {
-        Ok(0)
-    }
+    Ok(crate::whole::holder(db, tournament_id).await?.max_picks_per_user)
 }
 
 pub async fn check_if_user_in_tournament(

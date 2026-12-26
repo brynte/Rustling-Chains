@@ -115,6 +115,7 @@ async fn running(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Option
 }
 
 async fn has_player(db: &impl ConnectionTrait, tournament_id: i32, user: i32, player: i32) -> Result<bool> {
+    let tournament_id = crate::whole::holder(db, tournament_id).await?.id;
     Ok(fantasy_pick::Entity::find()
         .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
         .filter(fantasy_pick::Column::User.eq(user))
@@ -248,8 +249,9 @@ pub(crate) async fn lock(
         .all(db)
         .await
         .map_err(db_error)?;
+    let holder = crate::whole::holder(db, tournament_id).await?.id;
     let picks: HashSet<(i32, i32)> = fantasy_pick::Entity::find()
-        .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(fantasy_pick::Column::FantasyTournamentId.eq(holder))
         .all(db)
         .await
         .map_err(db_error)?

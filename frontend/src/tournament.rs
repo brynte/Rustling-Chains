@@ -145,6 +145,7 @@ impl TournamentPage {
                 self.new_sub = Some(CreateDialog::new(
                     "New sub-tournament",
                     format!("/fantasy-tournament/{}/sub", self.id),
+                    self.parts.ok().is_some_and(|p| p.whole_roster),
                 ));
             }
             if owner && sub && ui.button("Remove").clicked() {
@@ -230,7 +231,9 @@ impl TournamentPage {
                     *cx.go = Some(route);
                 }
             };
-            to(ui, "Draft", Route::Draft(id));
+            // The draft fills the roster where it is
+            let roster_in = self.status.ok().map_or(id, |s| s.roster_in);
+            to(ui, "Draft", Route::Draft(roster_in));
             if rules.is_some_and(|r| r.bids.is_some()) {
                 to(ui, "Bids", Route::Bids(id));
             }

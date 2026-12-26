@@ -221,6 +221,23 @@ pub struct Part {
 pub struct Parts {
     pub main: Part,
     pub subs: Vec<Part>,
+    /// The main tournament's roster is for all of them.
+    pub whole_roster: bool,
+}
+
+/// How many from a division that count in a competition.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Places {
+    pub division: Division,
+    pub count: i32,
+}
+
+/// The main tournament or a sub-tournament, with its own competitions.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Group {
+    pub tournament_id: i32,
+    pub name: String,
+    pub places: Vec<Places>,
 }
 
 #[derive(Debug, Serialize)]
@@ -230,6 +247,8 @@ pub struct CreateTournament {
     pub amount_in_bench: i32,
     pub shared_slots: bool,
     pub divisions: Vec<Division>,
+    /// How many count, in a sub-tournament without a roster of its own.
+    pub places: Vec<Places>,
 }
 
 /// What the owner can change afterwards.
@@ -242,6 +261,12 @@ pub struct TournamentSettings {
     /// The picks are for all divisions together, not for each.
     pub shared_slots: bool,
     pub divisions: Vec<Division>,
+    /// One roster for the sub-tournaments too, in order of priority.
+    pub whole_roster: bool,
+    /// This and the sub-tournaments; empty in a sub-tournament.
+    pub groups: Vec<Group>,
+    /// The roster is that of the main tournament.
+    pub in_main: bool,
     /// Whether to remove the picks whose slot or division disappears.
     pub remove_picks: bool,
 }
@@ -985,6 +1010,11 @@ pub struct TournamentStatus {
     /// Those in the roster who are not registered for the next competition.
     pub not_playing: Vec<Named>,
     pub rules: Rules,
+    /// Here or in the main tournament.
+    pub roster_in: i32,
+    /// How many count in each tournament's competitions, when there is one
+    /// roster for all.
+    pub groups: Vec<Group>,
 }
 
 #[derive(Clone, Debug, Deserialize)]

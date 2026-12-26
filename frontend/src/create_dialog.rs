@@ -3,7 +3,8 @@
 use crate::api::Submit;
 use crate::division_fields;
 use crate::roster_fields;
-use crate::types::{CreateTournament, Division};
+use crate::types::{CreateTournament, Division, Places};
+use crate::whole_roster;
 use crate::widgets::{self, Cx};
 
 pub struct CreateDialog {
@@ -14,6 +15,8 @@ pub struct CreateDialog {
     bench: i32,
     shared: bool,
     divisions: Vec<Division>,
+    /// How many count, when the roster is the main tournament's.
+    places: Option<Vec<Places>>,
     submit: Submit,
 }
 
@@ -24,7 +27,7 @@ pub enum Outcome {
 }
 
 impl CreateDialog {
-    pub fn new(title: &'static str, path: String) -> Self {
+    pub fn new(title: &'static str, path: String, in_main: bool) -> Self {
         Self {
             title,
             path,
@@ -33,6 +36,7 @@ impl CreateDialog {
             bench: 1,
             shared: false,
             divisions: Division::OPEN.to_vec(),
+            places: in_main.then(Vec::new),
             submit: Submit::default(),
         }
     }
@@ -48,13 +52,20 @@ impl CreateDialog {
                 name.request_focus();
             }
             division_fields::show(ui, &mut self.divisions);
-            roster_fields::show(
-                ui,
-                &mut self.max_picks,
-                &mut self.bench,
-                &mut self.shared,
-                self.divisions.len(),
-            );
+            if let Some(places) = &mut self.places {
+                whole_roster::follow(places, &self.divisions, 1);
+                ui.label("How many count in each competition here");
+                whole_roster::counts(ui, places);
+                widgets::muted(ui, "The players come from the main tournament's roster.");
+            } else {
+                roster_fields::show(
+                    ui,
+                    &mut self.max_picks,
+                    &mut self.bench,
+                    &mut self.shared,
+                    self.divisions.len(),
+                );
+            }
             if let Some(e) = &self.submit.error {
                 widgets::error(ui, e);
             }
@@ -74,6 +85,7 @@ impl CreateDialog {
                     amount_in_bench: self.bench,
                     shared_slots: self.shared,
                     divisions: self.divisions.clone(),
+                    places: self.places.clone().unwrap_or_default(),
                 }),
             ));
         } else if (cancel || close) && !self.submit.busy() {

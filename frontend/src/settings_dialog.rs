@@ -2,7 +2,8 @@
 
 use crate::api::{Load, Submit};
 use crate::roster_fields;
-use crate::types::{Participant, TournamentSettings};
+use crate::types::{Division, Participant, TournamentSettings};
+use crate::whole_roster;
 use crate::widgets::{self, Cx};
 use egui::Ui;
 
@@ -74,7 +75,10 @@ fn shrinks(draft: &TournamentSettings, saved: &TournamentSettings) -> bool {
     } else {
         saved.max_picks_per_user
     };
-    draft.max_picks_per_user < most || saved.divisions.iter().any(|d| !draft.divisions.contains(d))
+    let has = |d: &Division| {
+        draft.divisions.contains(d) || (draft.whole_roster && whole_roster::in_part(draft, *d))
+    };
+    draft.max_picks_per_user < most || saved.divisions.iter().any(|d| !has(d))
 }
 
 fn fields(
@@ -87,6 +91,37 @@ fn fields(
     ui.label("Name");
     ui.add(widgets::field(&mut draft.name).desired_width(f32::INFINITY));
     crate::division_fields::show(ui, &mut draft.divisions);
+    if draft.in_main {
+        widgets::muted(
+            ui,
+            "There is one roster for all competitions. Its size and how many count are in the main tournament's settings.",
+        );
+        return;
+    }
+    if !sub {
+        whole_roster::choice(ui, draft, saved);
+    }
+    if draft.whole_roster {
+        whole_roster::fields(ui, draft);
+    } else {
+        separate(ui, draft, saved);
+    }
+    if shrinks(draft, saved) || whole_roster::may_remove(draft, saved) {
+        ui.checkbox(&mut draft.remove_picks, "Remove picks that no longer fit");
+        widgets::muted(
+            ui,
+            "Otherwise nothing is saved if someone has such a pick. Removed picks do not come back.",
+        );
+    } else {
+        draft.remove_picks = false;
+    }
+    if !sub {
+        owner(ui, draft, saved, participants);
+    }
+}
+
+/// The slots when each tournament has a roster of its own.
+fn separate(ui: &mut Ui, draft: &mut TournamentSettings, saved: &TournamentSettings) {
     roster_fields::show(
         ui,
         &mut draft.max_picks_per_user,
@@ -106,18 +141,14 @@ fn fields(
             "The last slots are the bench. Points already given stay as they are.",
         );
     }
-    if shrinks(draft, saved) {
-        ui.checkbox(&mut draft.remove_picks, "Remove picks that no longer fit");
-        widgets::muted(
-            ui,
-            "Otherwise nothing is saved if someone has such a pick. Removed picks do not come back.",
-        );
-    } else {
-        draft.remove_picks = false;
-    }
-    if sub {
-        return;
-    }
+}
+
+fn owner(
+    ui: &mut Ui,
+    draft: &mut TournamentSettings,
+    saved: &TournamentSettings,
+    participants: &[Participant],
+) {
     ui.label("Owner");
     let name = |id: i32| {
         participants
@@ -144,7 +175,6 @@ fn fields(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::Division;
 
     #[test]
     fn shrinking() {
@@ -155,6 +185,9 @@ mod tests {
             bench_size: 1,
             shared_slots: false,
             divisions: Division::OPEN.to_vec(),
+            whole_roster: false,
+            groups: Vec::new(),
+            in_main: false,
             remove_picks: false,
         };
         let with = |f: fn(&mut TournamentSettings)| {

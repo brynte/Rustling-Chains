@@ -6,6 +6,7 @@ use crate::divisions::of_tournaments;
 use crate::dto::Division;
 use crate::error::GenericError;
 use crate::pool::PoolPlayer;
+use crate::whole;
 use chrono::{DateTime, Days, Duration, NaiveDate, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
 use entity::{
@@ -261,7 +262,10 @@ fn likely(on_list: Option<bool>, filled: bool, usually: f32) -> f32 {
 pub async fn fill_in(db: &impl ConnectionTrait, tournament_id: i32, pool: &mut [PoolPlayer]) -> Result<()> {
     let today = Utc::now().date_naive();
     let ids: Vec<i32> = competition_in_fantasy_tournament::Entity::find()
-        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(
+            competition_in_fantasy_tournament::Column::FantasyTournamentId
+                .is_in(whole::ids(db, tournament_id).await?),
+        )
         .all(db)
         .await
         .map_err(db_error)?
@@ -325,7 +329,10 @@ pub struct Coming {
 /// All of a tournament's coming competitions, for one player.
 pub async fn coming(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: i32) -> Result<Vec<Coming>> {
     let ids: Vec<i32> = competition_in_fantasy_tournament::Entity::find()
-        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(
+            competition_in_fantasy_tournament::Column::FantasyTournamentId
+                .is_in(whole::ids(db, tournament_id).await?),
+        )
         .all(db)
         .await
         .map_err(db_error)?
@@ -341,7 +348,7 @@ pub async fn coming(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: 
         .all(db)
         .await
         .map_err(db_error)?;
-    let divisions = of_tournaments(db, vec![tournament_id]).await?;
+    let divisions = of_tournaments(db, whole::ids(db, tournament_id).await?).await?;
     let lists = lists(db, coming.iter().map(|c| c.id).collect()).await?;
     Ok(coming
         .into_iter()
@@ -366,7 +373,10 @@ pub async fn coming(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: 
 /// For the next competition of a tournament.
 pub async fn for_next(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Option<Registered>> {
     let ids: Vec<i32> = competition_in_fantasy_tournament::Entity::find()
-        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(
+            competition_in_fantasy_tournament::Column::FantasyTournamentId
+                .is_in(whole::ids(db, tournament_id).await?),
+        )
         .all(db)
         .await
         .map_err(db_error)?
@@ -385,7 +395,7 @@ pub async fn for_next(db: &impl ConnectionTrait, tournament_id: i32) -> Result<O
     else {
         return Ok(None);
     };
-    let divisions = of_tournaments(db, vec![tournament_id]).await?;
+    let divisions = of_tournaments(db, whole::ids(db, tournament_id).await?).await?;
     let mut players: Vec<InDivision> = lists(db, vec![next.id])
         .await?
         .remove(&next.id)
