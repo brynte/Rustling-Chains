@@ -11,7 +11,7 @@ use crate::notify::{tell, News};
 use crate::parts;
 use crate::status::{full_name, members};
 use crate::{get_competitions_in_fantasy_tournament, get_user_participants_in_tournament};
-use crate::{pool, registration};
+use crate::{player_places, pool, registration};
 use chrono::{Duration, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
 use entity::{
@@ -862,5 +862,6 @@ pub async fn players(db: &impl ConnectionTrait, id: i32) -> Result<Vec<pool::Poo
     let mut all = pool::all(db).await?;
     all.retain(|p| divisions.contains(&p.division));
     registration::fill_in(db, id, &mut all).await?;
+    player_places::fill_in(db, &mut all).await?;
     Ok(all)
 }

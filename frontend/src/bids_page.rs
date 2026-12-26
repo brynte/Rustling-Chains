@@ -3,6 +3,7 @@
 use crate::api::{Load, Submit};
 use crate::details::Who;
 use crate::league::{Bid, Bids, Registered};
+use crate::player_order::PlayerOrder;
 use crate::portrait::portrait;
 use crate::rosters::{name, Rosters};
 use crate::route::Route;
@@ -30,6 +31,7 @@ pub struct BidsPage {
     rosters: Rosters,
     search: String,
     division: Option<Division>,
+    order: PlayerOrder,
     new: Option<New>,
     withdraw: Submit,
     fetched: f64,
@@ -46,6 +48,7 @@ impl BidsPage {
             rosters: Rosters::new(cx, id),
             search: String::new(),
             division: None,
+            order: PlayerOrder::default(),
             new: None,
             withdraw: Submit::default(),
             fetched: 0.0,
@@ -169,6 +172,7 @@ impl BidsPage {
                 }
             }
         });
+        self.order.show(ui, players);
         let words: Vec<String> = self
             .search
             .to_lowercase()
@@ -177,15 +181,17 @@ impl BidsPage {
             .collect();
         let registered = self.registered.ok().and_then(|r| r.as_ref());
         let mut seen = std::collections::HashSet::new();
-        let mut hits = players
-            .iter()
+        let mut hits = self
+            .order
+            .sorted(players)
+            .into_iter()
             .filter(|p| self.division.is_none_or(|d| d == p.division) && p.matches(&words))
             .filter(|p| !self.rosters.is_taken(p.pdga_number))
             // Whoever plays in several divisions is there once for each
             .filter(|p| seen.insert(p.pdga_number));
         for p in hits.by_ref().take(LISTED) {
             let mark = registered.map_or("", |r| r.mark(p.pdga_number, Some(p.division)));
-            let under = format!("{}{mark}", p.about());
+            let under = format!("{}{mark}", self.order.about(p));
             let bid = RichText::new("Bid").color(theme::accent()).strong();
             if widgets::player_row(ui, cx.api, p.pdga_number, &p.name, &under, Some(bid)).clicked() {
                 self.new = Some(New {

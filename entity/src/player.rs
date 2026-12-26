@@ -10,6 +10,8 @@ pub struct Model {
     pub first_name: String,
     pub last_name: String,
     pub avatar: Option<String>,
+    /// Two letters
+    pub country: Option<String>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

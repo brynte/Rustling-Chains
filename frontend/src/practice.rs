@@ -433,6 +433,8 @@ mod tests {
                 plays: if i == 0 { 0.0 } else { 1.0 },
                 registered: usize::from(i != 0),
                 lists: 1,
+                country: None,
+                places: Default::default(),
             })
             .collect()
     }

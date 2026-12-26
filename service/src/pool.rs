@@ -6,6 +6,7 @@ use crate::calendar::{client, past_big_events, polite};
 use crate::divisions::{in_use, of_tournaments};
 use crate::dto::{CompetitionInfo, Division};
 use crate::error::GenericError;
+use crate::player_places::Places;
 use chrono::{DateTime, Datelike, Days, TimeZone, Utc, Weekday};
 use chrono_tz::Europe::Stockholm;
 use entity::sea_orm_active_enums::Division as Stored;
@@ -45,6 +46,10 @@ pub struct PoolPlayer {
     pub registered: usize,
     /// How many of them have a list
     pub lists: usize,
+    /// Two letters
+    pub country: Option<String>,
+    /// In standings and rankings
+    pub places: Places,
 }
 
 #[derive(Deserialize)]
@@ -59,6 +64,21 @@ struct Listed {
     avatar: Option<String>,
     #[serde(rename = "Rating")]
     rating: Option<i32>,
+    /// Where they live
+    #[serde(rename = "Country")]
+    country: Option<String>,
+    #[serde(rename = "Nationality")]
+    nationality: Option<String>,
+}
+
+impl Listed {
+    fn from(&self) -> Option<String> {
+        [&self.nationality, &self.country]
+            .into_iter()
+            .flatten()
+            .find(|c| c.len() == 2)
+            .map(|c| c.to_uppercase())
+    }
 }
 
 /// The scores are in one pool or in a list of pools.
@@ -112,10 +132,14 @@ async fn save(db: &DatabaseConnection, players: Vec<Listed>, division: Division)
         first_name: Set(p.first_name.clone().unwrap_or_default()),
         last_name: Set(p.last_name.clone().unwrap_or_default()),
         avatar: Set(p.avatar.as_ref().map(|a| format!("https://www.pdga.com{a}"))),
+        country: Set(p.from()),
     }))
     .on_conflict(
         OnConflict::column(player::Column::PdgaNumber)
-            .do_nothing()
+            .value(
+                player::Column::Country,
+                Expr::cust("COALESCE(excluded.country, player.country)"),
+            )
             .to_owned(),
     )
     .exec_without_returning(&txn)
@@ -300,6 +324,7 @@ pub(crate) async fn add_registered(
             first_name: Set(first.to_owned()),
             last_name: Set(last.to_owned()),
             avatar: Set(None),
+            country: NotSet,
         }
     }))
     .on_conflict(
@@ -411,28 +436,31 @@ pub async fn all(db: &impl ConnectionTrait) -> Result<Vec<PoolPlayer>> {
         let most = most.entry(*division).or_default();
         *most = (*most).max(*starts);
     }
-    let names: HashMap<i32, String> = player::Entity::find()
+    let names: HashMap<i32, (String, Option<String>)> = player::Entity::find()
         .all(db)
         .await
         .map_err(db_error)?
         .into_iter()
         .map(|p| {
             let name = format!("{} {}", p.first_name.trim(), p.last_name.trim());
-            (p.pdga_number, name)
+            (p.pdga_number, (name, p.country))
         })
         .collect();
     let mut pool: Vec<PoolPlayer> = known
         .into_iter()
         .filter_map(|((pdga_number, division), starts)| {
+            let (name, country) = names.get(&pdga_number)?.clone();
             Some(PoolPlayer {
                 pdga_number,
-                name: names.get(&pdga_number)?.clone(),
+                name,
                 division,
                 rating: ratings.get(&pdga_number).copied(),
                 starts,
                 plays: usually_plays(starts, most[&division]),
                 registered: 0,
                 lists: 0,
+                country,
+                places: Places::new(),
             })
         })
         .collect();

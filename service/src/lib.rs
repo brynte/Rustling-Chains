@@ -29,6 +29,7 @@ pub mod notify;
 pub mod parts;
 pub mod password;
 pub mod placeholder;
+pub mod player_places;
 pub mod pool;
 pub mod portraits;
 pub mod profile;

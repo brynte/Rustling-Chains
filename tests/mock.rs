@@ -165,6 +165,7 @@ mod tests {
             avatar: Set(None),
             first_name: Set("Haley".to_string()),
             last_name: Set("King".to_string()),
+            country: Set(None),
         }
         .insert(&db)
         .await

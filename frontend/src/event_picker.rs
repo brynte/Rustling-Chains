@@ -3,161 +3,17 @@
 
 use crate::api::{Api, Load};
 use crate::background::Work;
+use crate::countries::{counted, Area};
 use crate::types::{Calendar, Division, Level, UpcomingEvent};
 use crate::widgets;
 use chrono::NaiveDate;
 use egui::Ui;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 
 const LIST: &str = "/upcoming-events";
 
 /// How many hits of a search are shown.
 const HITS: usize = 30;
-
-/// Countries as PDGA spells them. A country missing here can still be chosen
-/// by itself.
-const GROUPS: [(&str, &[&str]); 7] = [
-    (
-        "Nordic countries",
-        &[
-            "Aland Islands",
-            "Denmark",
-            "Finland",
-            "Iceland",
-            "Norway",
-            "Sweden",
-        ],
-    ),
-    (
-        "Europe",
-        &[
-            "Aland Islands",
-            "Austria",
-            "Belgium",
-            "Bulgaria",
-            "Croatia",
-            "Czech Republic",
-            "Denmark",
-            "Estonia",
-            "Finland",
-            "France",
-            "Germany",
-            "Greece",
-            "Hungary",
-            "Iceland",
-            "Ireland",
-            "Italy",
-            "Latvia",
-            "Lithuania",
-            "Luxembourg",
-            "Montenegro",
-            "Netherlands",
-            "Norway",
-            "Poland",
-            "Portugal",
-            "Romania",
-            "Russia",
-            "Serbia",
-            "Slovakia",
-            "Slovenia",
-            "Spain",
-            "Sweden",
-            "Switzerland",
-            "Ukraine",
-            "United Kingdom",
-        ],
-    ),
-    (
-        "North America",
-        &[
-            "Bahamas",
-            "Belize",
-            "Canada",
-            "Costa Rica",
-            "Dominican Republic",
-            "Guatemala",
-            "Mexico",
-            "Nicaragua",
-            "Panama",
-            "Puerto Rico",
-            "United States",
-        ],
-    ),
-    (
-        "South America",
-        &[
-            "Argentina",
-            "Brazil",
-            "Colombia",
-            "Paraguay",
-            "Uruguay",
-            "Venezuela",
-        ],
-    ),
-    (
-        "Asia",
-        &[
-            "Armenia",
-            "Cambodia",
-            "China",
-            "Chinese Taipei",
-            "India",
-            "Israel",
-            "Japan",
-            "Malaysia",
-            "Mongolia",
-            "Philippines",
-            "Singapore",
-            "South Korea",
-            "Thailand",
-            "Vietnam",
-        ],
-    ),
-    (
-        "Africa",
-        &[
-            "Egypt",
-            "Ethiopia",
-            "Ghana",
-            "Kenya",
-            "Mauritius",
-            "Rwanda",
-            "South Africa",
-            "Tanzania",
-            "Uganda",
-            "Zambia",
-        ],
-    ),
-    ("Oceania", &["Australia", "New Zealand"]),
-];
-
-#[derive(Clone, Debug, Default, PartialEq)]
-enum Area {
-    #[default]
-    Anywhere,
-    /// An index in GROUPS.
-    Group(usize),
-    Country(String),
-}
-
-impl Area {
-    fn label(&self) -> &str {
-        match self {
-            Self::Anywhere => "Anywhere",
-            Self::Group(i) => GROUPS[*i].0,
-            Self::Country(c) => c,
-        }
-    }
-
-    fn has(&self, country: &str) -> bool {
-        match self {
-            Self::Anywhere => true,
-            Self::Group(i) => GROUPS[*i].1.contains(&country),
-            Self::Country(c) => c == country,
-        }
-    }
-}
 
 /// How the competition is given.
 #[derive(Default)]
@@ -525,22 +381,7 @@ fn list(
     ui.label("Area");
     let before = area.clone();
     dropdown(ui, "area", area.label().to_owned(), |ui| {
-        ui.selectable_value(area, Area::Anywhere, format!("Anywhere ({})", events.len()));
-        for (i, (name, _)) in GROUPS.iter().enumerate() {
-            let group = Area::Group(i);
-            let count = events.iter().filter(|e| group.has(&e.country)).count();
-            if count > 0 {
-                ui.selectable_value(area, group, format!("{name} ({count})"));
-            }
-        }
-        ui.separator();
-        for (country, count) in counted(events.iter().map(|e| e.country.as_str())) {
-            ui.selectable_value(
-                area,
-                Area::Country(country.to_owned()),
-                format!("{country} ({count})"),
-            );
-        }
+        area.choices(ui, events.iter().map(|e| Some(e.country.as_str())));
     });
     if *area != before {
         *region = None;
@@ -625,14 +466,6 @@ fn list(
 }
 
 /// How many there are of each, in order.
-fn counted<T: Ord>(items: impl Iterator<Item = T>) -> BTreeMap<T, usize> {
-    let mut counts = BTreeMap::new();
-    for item in items {
-        *counts.entry(item).or_default() += 1;
-    }
-    counts
-}
-
 fn month_name((year, month): (i32, u32)) -> String {
     NaiveDate::from_ymd_opt(year, month, 1).map_or_else(String::new, |d| d.format("%B %Y").to_string())
 }
@@ -652,17 +485,6 @@ fn dropdown(ui: &mut Ui, id: &str, selected: String, items: impl FnOnce(&mut Ui)
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn areas() {
-        let nordic = Area::Group(0);
-        assert!(nordic.has("Sweden") && !nordic.has("Estonia"));
-        assert!(Area::Group(1).has("Estonia"));
-        assert!(Area::Anywhere.has("Atlantis"));
-        assert!(!Area::Country("Norway".into()).has("Sweden"));
-        // Everything Nordic is also European.
-        assert!(GROUPS[0].1.iter().all(|c| GROUPS[1].1.contains(c)));
-    }
 
     #[test]
     fn months() {

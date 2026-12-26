@@ -9,6 +9,7 @@ use crate::draft_plan;
 use crate::draft_setup::Setup;
 use crate::links;
 use crate::pick_order;
+use crate::player_order::PlayerOrder;
 use crate::portrait::portrait;
 use crate::practice::{Act, Practice, Table};
 use crate::route::Route;
@@ -76,6 +77,7 @@ pub struct DraftPage {
     search: String,
     hide_taken: bool,
     division: Option<Division>,
+    order: PlayerOrder,
     first_bid: i32,
     bid: i32,
     /// The player and bid that `bid` was suggested for.
@@ -115,6 +117,7 @@ impl DraftPage {
             search: String::new(),
             hide_taken: false,
             division: None,
+            order: PlayerOrder::default(),
             first_bid: 1,
             bid: 1,
             bid_for: (0, 0),
@@ -740,6 +743,9 @@ impl DraftPage {
                 ui.checkbox(&mut self.hide_taken, "Hide taken");
             }
         });
+        if let Some(players) = self.players.ok() {
+            self.order.show(ui, players);
+        }
     }
 
     fn player_list(&mut self, ui: &mut Ui, cx: &mut Cx, d: Option<&Draft>) {
@@ -767,8 +773,10 @@ impl DraftPage {
         let gone = |p: &PoolPlayer| d.is_some_and(|d| d.is_gone(p.pdga_number, p.division));
         // Those who are taken stay in their places, and do not count
         let mut free = 0;
-        let hits: Vec<PoolPlayer> = players
-            .iter()
+        let hits: Vec<PoolPlayer> = self
+            .order
+            .sorted(players)
+            .into_iter()
             .filter(|p| divisions.contains(&p.division))
             .filter(|p| !self.hide_taken || !gone(p))
             .filter(|p| self.division.is_none_or(|d| d == p.division))
@@ -801,7 +809,8 @@ impl DraftPage {
                     notes.show(ui, cx.api, &path, p.pdga_number);
                 }
             };
-            player_row(ui, who, p, gone(p), taken, note, |ui| {
+            let about = self.order.about(p);
+            player_row(ui, who, p, about, gone(p), taken, note, |ui| {
                 if self.may_choose(cx, d, p.pdga_number, p.division) {
                     let text = if d.is_some_and(Draft::is_auction) {
                         "Put up"
@@ -876,7 +885,8 @@ impl DraftPage {
             let taken = d.and_then(|d| d.taken_by(number, cx.me));
             let who = self.who(cx, &p, "wish");
             let note = |ui: &mut Ui| notes.show(ui, cx.api, &path, number);
-            player_row(ui, who, &p, gone, taken, note, |ui| {
+            let about = self.order.about(&p);
+            player_row(ui, who, &p, about, gone, taken, note, |ui| {
                 if ui.button("✖").on_hover_text("Remove").clicked() {
                     remove = Some(i);
                 }
@@ -1148,6 +1158,7 @@ fn player_row(
     ui: &mut Ui,
     who: Who,
     p: &PoolPlayer,
+    about: String,
     gone: bool,
     taken: Option<String>,
     below: impl FnOnce(&mut Ui),
@@ -1179,8 +1190,8 @@ fn player_row(
                         ui.add(egui::Label::new(name).truncate());
                         // Who has the player comes first, as the line can be cut
                         let (about, color) = match &taken {
-                            Some(taken) => (format!("{taken} · {}", p.about()), theme::accent()),
-                            None => (p.about(), theme::muted()),
+                            Some(taken) => (format!("{taken} · {about}"), theme::accent()),
+                            None => (about, theme::muted()),
                         };
                         ui.add(egui::Label::new(RichText::new(about).small().color(color)).truncate());
                     });

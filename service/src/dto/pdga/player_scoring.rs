@@ -152,6 +152,7 @@ impl PlayerScore {
             first_name: self.first_name.to_owned(),
             last_name: self.last_name.to_owned(),
             avatar: self.avatar.to_owned(),
+            country: None,
         }
         .into_active_model()
     }

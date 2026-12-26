@@ -920,6 +920,10 @@ pub struct PoolPlayer {
     /// On how many of the lists of who is registered, for the coming competitions.
     pub registered: usize,
     pub lists: usize,
+    /// Two letters.
+    pub country: Option<String>,
+    /// By standings or ranking, see `player_order`.
+    pub places: BTreeMap<String, i32>,
 }
 
 impl PoolPlayer {
@@ -931,8 +935,9 @@ impl PoolPlayer {
             (1, 1) => " · Registered".to_owned(),
             (n, of) => format!(" · Registered for {n} of {of}"),
         };
+        let from = self.country.as_ref().map_or(String::new(), |c| format!(" · {c}"));
         format!(
-            "{}{rating}{registered} · #{}",
+            "{}{rating}{from}{registered} · PDGA {}",
             self.division.label(),
             self.pdga_number
         )
