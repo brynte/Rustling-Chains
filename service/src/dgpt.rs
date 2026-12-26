@@ -100,17 +100,24 @@ pub async fn keep_updated(db: DatabaseConnection) {
     }
 }
 
-async fn update(db: &DatabaseConnection, division: &str) -> std::result::Result<usize, String> {
-    let page = client()?
-        .get(format!("https://statmando.com/rankings/dgpt/{division}"))
+pub(crate) fn address(list: &str, division: &str) -> String {
+    format!("https://statmando.com/rankings/{list}/{division}")
+}
+
+pub(crate) async fn fetch(list: &str, division: &str) -> std::result::Result<String, String> {
+    client()?
+        .get(address(list, division))
         .send()
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| e.to_string())?
         .text()
         .await
-        .map_err(|e| e.to_string())?;
-    let rows = read(&page, division);
+        .map_err(|e| e.to_string())
+}
+
+async fn update(db: &DatabaseConnection, division: &str) -> std::result::Result<usize, String> {
+    let rows = read(&fetch("dgpt", division).await?, division);
     // Nothing is better than taking away what is there
     if rows.is_empty() {
         return Err("the page has no standings".into());
@@ -144,12 +151,38 @@ async fn save(db: &DatabaseConnection, rows: Vec<Model>) -> Result<()> {
 fn read(page: &str, division: &str) -> Vec<Model> {
     lazy_static! {
         static ref WEEK: Regex = Regex::new(r"Week:</b>\s*(\d{4})-\d+").unwrap();
-        static ref CELL: Regex = Regex::new(r"(?s)<td[^>]*>(.*?)</td>").unwrap();
-        static ref PLAYER: Regex = Regex::new(r#"/player/([^/"]+)/profile"#).unwrap();
     }
     let Some(season) = WEEK.captures(page).and_then(|c| c[1].parse().ok()) else {
         return Vec::new();
     };
+    rows(page)
+        .into_iter()
+        .map(|r| Model {
+            season,
+            division: division.to_uppercase(),
+            player: r.player,
+            place: r.place,
+            points: r.points,
+        })
+        .collect()
+}
+
+/// A player in any of the rankings at StatMando.
+pub(crate) struct Row {
+    /// The PDGA number, or the name of their page
+    pub player: String,
+    pub place: i32,
+    pub points: f64,
+}
+
+/// The rankings start with the same columns: the place, how it has changed, the
+/// player and the points.
+pub(crate) fn rows(page: &str) -> Vec<Row> {
+    lazy_static! {
+        static ref CELL: Regex = Regex::new(r"(?s)<td[^>]*>(.*?)</td>").unwrap();
+        // The page of the player, or of their history in the ranking
+        static ref PLAYER: Regex = Regex::new(r#"/player/([^/"]+)"#).unwrap();
+    }
     let mut seen = HashSet::new();
     page.split("<tr")
         .filter_map(|row| {
@@ -157,9 +190,7 @@ fn read(page: &str, division: &str) -> Vec<Model> {
                 .captures_iter(row)
                 .filter_map(|c| Some(c.get(1)?.as_str().trim()))
                 .collect();
-            Some(Model {
-                season,
-                division: division.to_uppercase(),
+            Some(Row {
                 player: PLAYER.captures(cells.get(2)?)?[1].to_owned(),
                 place: cells[0].parse().ok()?,
                 points: cells.get(3)?.replace(',', "").parse().ok()?,
@@ -171,7 +202,19 @@ fn read(page: &str, division: &str) -> Vec<Model> {
 
 #[cfg(test)]
 mod tests {
-    use super::read;
+    use super::{read, rows};
+
+    #[test]
+    fn reads_a_ranking_that_links_to_the_history() {
+        let page = "<tr><td>7</td><td>-1</td><td>\n<a href=\"/rankings/official/mpo/player/a-b\">A B</a>\
+                    </td><td> 3829.58 </td><td>-50.17</td></tr>";
+        let rows = rows(page);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].player.as_str(), rows[0].place, rows[0].points),
+            ("a-b", 7, 3829.58)
+        );
+    }
 
     #[test]
     fn reads_the_standings() {
@@ -190,7 +233,15 @@ mod tests {
         let rows = read(&page, "mpo");
         let short: Vec<_> = rows
             .iter()
-            .map(|r| (r.season, r.division.as_str(), r.player.as_str(), r.place, r.points))
+            .map(|r| {
+                (
+                    r.season,
+                    r.division.as_str(),
+                    r.player.as_str(),
+                    r.place,
+                    r.points,
+                )
+            })
             .collect();
         assert_eq!(
             short,

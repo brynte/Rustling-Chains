@@ -6,6 +6,7 @@ use crate::calendar::client;
 use crate::dgpt::{self, Standing};
 use crate::divisions::{of_tournaments, Division};
 use crate::error::GenericError;
+use crate::rankings::{self, Ranking};
 use chrono::{Datelike, NaiveDate, Utc};
 use entity::{career, player};
 use lazy_static::lazy_static;
@@ -71,6 +72,8 @@ pub struct Career {
     latest: Vec<Event>,
     /// In the DGPT World Standings, this season and the last
     standings: Vec<Standing>,
+    /// The other rankings the player is in, as they are now
+    rankings: Vec<Ranking>,
 }
 
 #[derive(Deserialize)]
@@ -176,6 +179,7 @@ fn career(row: &career::Model, this_year: i32, standings: Vec<Standing>, divisio
         summaries: years.chain([None]).map(|year| sum(year, events.iter())).collect(),
         latest: events.into_iter().take(LATEST).collect(),
         standings,
+        rankings: Vec::new(),
     }
 }
 
@@ -200,6 +204,7 @@ pub async fn of(db: &impl ConnectionTrait, player: i32, tournament: Option<i32>)
     Ok(Career {
         dgpt: dgpt::page(player, &standings),
         instagram: instagram(player),
+        rankings: rankings::of(db, row.page.as_deref()).await?,
         ..career(&row, Utc::now().year(), standings, divisions)
     })
 }

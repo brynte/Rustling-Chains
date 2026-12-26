@@ -46,6 +46,9 @@ async fn main() -> Result<(), rocket::Error> {
     // The standings of the Disc Golf Pro Tour
     tokio::spawn(async { service::dgpt::keep_updated(api::get_db().await).await });
 
+    // The other rankings at StatMando
+    tokio::spawn(async { service::rankings::keep_updated(api::get_db().await).await });
+
     // Who plays in the coming competitions
     tokio::spawn(async { service::registration::keep_updated(api::get_db().await).await });
 

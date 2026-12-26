@@ -33,6 +33,7 @@ mod m20261226_140000_themes;
 mod m20261226_150000_forum;
 mod m20261226_160000_broadcasts;
 mod m20261226_170000_draft_notes;
+mod m20261226_170000_rankings;
 mod macros;
 
 pub struct Migrator;
@@ -74,6 +75,7 @@ impl MigratorTrait for Migrator {
             Box::new(m20261226_150000_forum::Migration),
             Box::new(m20261226_160000_broadcasts::Migration),
             Box::new(m20261226_170000_draft_notes::Migration),
+            Box::new(m20261226_170000_rankings::Migration),
         ]
     }
 }

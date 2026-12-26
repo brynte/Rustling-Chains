@@ -29,6 +29,15 @@ pub struct Career {
     pub summaries: Vec<Summary>,
     pub latest: Vec<Event>,
     pub standings: Vec<Standing>,
+    pub rankings: Vec<Ranking>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Ranking {
+    pub name: String,
+    pub url: String,
+    pub place: i32,
+    pub points: f64,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -287,6 +296,22 @@ fn career(ui: &mut Ui, c: &Career, player: i32) {
         title(ui, "DGPT World Standings");
         for s in &c.standings {
             ui.label(RichText::new(standing(s)).size(14.0));
+        }
+    }
+    if !c.rankings.is_empty() {
+        title(ui, "Other rankings");
+        for r in &c.rankings {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.label(
+                    RichText::new(format!("#{}", r.place))
+                        .size(14.0)
+                        .strong()
+                        .color(theme::accent()),
+                );
+                links::web(ui, RichText::new(&r.name).size(14.0), &r.url);
+                small(ui, &format!("{} points", thousands(r.points)));
+            });
         }
     }
     if !c.latest.is_empty() {
