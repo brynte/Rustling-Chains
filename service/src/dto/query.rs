@@ -1,7 +1,7 @@
 use chrono::{TimeZone, Utc};
 use sea_orm::ActiveValue::Set;
 use sea_orm::{ColumnTrait, EntityTrait, IntoActiveModel, NotSet, QueryFilter};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::dto::pdga::player_scoring::PlayerStatus;
 use crate::dto::pdga::{PlayerScore, RoundStatus};
@@ -221,6 +221,17 @@ impl CompetitionInfo {
         }
     }
 
+    /// Those who have played in any of the rounds, and those who may still start.
+    fn taking_part(&self) -> HashSet<(i32, Division)> {
+        let over = matches!(self.status(), CompetitionStatus::Finished);
+        self.rounds
+            .iter()
+            .flat_map(|r| &r.players)
+            .filter(|p| takes_part(&p.started, !p.holes.is_empty(), over))
+            .map(|p| (p.pdga_number as i32, p.division))
+            .collect()
+    }
+
     /// What the holes of all rounds add up to, for each player.
     pub(crate) fn hole_counts(&self) -> HashMap<i32, HoleCounts> {
         let mut all: HashMap<i32, HoleCounts> = HashMap::new();
@@ -272,6 +283,16 @@ impl CompetitionInfo {
                 if !p.holes.is_empty() {
                     played.entry((p.pdga_number as i32, p.division)).or_insert((0, 0));
                 }
+            }
+        }
+
+        if limits.is_some() {
+            // Whoever has played keeps the place after a missed cut, and those who
+            // never start leave it to the next
+            let taking_part = self.taking_part();
+            played.retain(|who, _| taking_part.contains(who));
+            for who in taking_part {
+                played.entry(who).or_insert((0, 0));
             }
         }
 
@@ -342,6 +363,61 @@ impl CompetitionInfo {
         } else {
             CompetitionStatus::Pending
         }
+    }
+}
+
+/// Going by one round. Giving up before the first hole is not to play.
+fn takes_part(status: &PlayerStatus, has_holes: bool, over: bool) -> bool {
+    match status {
+        PlayerStatus::Started | PlayerStatus::Finished => true,
+        PlayerStatus::Pending => has_holes || !over,
+        PlayerStatus::DidNotFinish | PlayerStatus::DidNotStart => has_holes,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn who_takes_part() {
+        use PlayerStatus::*;
+        for (status, holes, over, expected) in [
+            (Pending, false, false, true),
+            (Pending, false, true, false),
+            (Started, false, false, true),
+            (Finished, true, true, true),
+            (DidNotFinish, true, true, true),
+            (DidNotFinish, false, false, false),
+            (DidNotStart, false, false, false),
+        ] {
+            assert_eq!(takes_part(&status, holes, over), expected, "{status:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_missed_cut_does_not_give_the_place_away() {
+        let divs = [Division::MPO];
+        let mut info = CompetitionInfo::from_web(78195, &divs).await.unwrap();
+        let who = |i: &CompetitionInfo, n: usize| {
+            let p = &i.rounds[0].players[n];
+            (p.pdga_number as i32, p.division)
+        };
+        let (cut, absent) = (who(&info, 0), who(&info, 1));
+        let last = info.rounds.len() - 1;
+        info.rounds[last]
+            .players
+            .retain(|p| p.pdga_number as i32 != cut.0);
+        for p in info.rounds.iter_mut().flat_map(|r| &mut r.players) {
+            if p.pdga_number as i32 == absent.0 {
+                p.holes.clear();
+                p.started = PlayerStatus::DidNotStart;
+            }
+        }
+        let current = info.get_current_player_scores().unwrap();
+        assert!(!current.iter().any(|p| p.pdga_number as i32 == cut.0));
+        let taking_part = info.taking_part();
+        assert!(taking_part.contains(&cut) && !taking_part.contains(&absent));
     }
 }
 
