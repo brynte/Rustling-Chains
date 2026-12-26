@@ -3,6 +3,7 @@
 //! that is done goes to `Practice` instead of the server.
 
 use crate::api::{Api, Load, Submit};
+use crate::bidding::Amount;
 use crate::details::Who;
 use crate::draft_notes::Notes;
 use crate::draft_plan;
@@ -78,10 +79,10 @@ pub struct DraftPage {
     hide_taken: bool,
     division: Option<Division>,
     order: PlayerOrder,
-    first_bid: i32,
-    bid: i32,
-    /// The player and bid that `bid` was suggested for.
-    bid_for: (i32, i32),
+    first_bid: Amount,
+    bid: Amount,
+    /// The player that `bid` is for.
+    bid_for: i32,
     confirm: Option<Confirm>,
     /// Where the player in the dialog is to go.
     roster: usize,
@@ -118,9 +119,9 @@ impl DraftPage {
             hide_taken: false,
             division: None,
             order: PlayerOrder::default(),
-            first_bid: 1,
-            bid: 1,
-            bid_for: (0, 0),
+            first_bid: Amount::new(1),
+            bid: Amount::default(),
+            bid_for: 0,
             confirm: None,
             roster: 0,
             practice: None,
@@ -544,37 +545,20 @@ impl DraftPage {
         let (Some(lot), Some(me)) = (&d.lot, d.teams.iter().find(|t| t.user_id == cx.me)) else {
             return;
         };
+        // What was written is for one player, and done with when it is the highest bid
+        if self.bid_for != lot.pdga_number || lot.bidder == cx.me {
+            self.bid_for = lot.pdga_number;
+            self.bid.clear();
+        }
         if d.status != DraftStatus::Running || lot.bidder == cx.me {
             return;
         }
-        let max = me.highest_bid.unwrap_or(0);
         if !lot.can_bid {
             ui.label(RichText::new("You cannot bid more on this player.").color(Color32::WHITE));
             return;
         }
-        // A new suggestion when someone else has bid
-        if self.bid_for != (lot.pdga_number, lot.bid) {
-            self.bid_for = (lot.pdga_number, lot.bid);
-            if self.bid <= lot.bid || self.bid > max {
-                self.bid = lot.bid + 1;
-            }
-        }
-        let mut send = None;
-        ui.horizontal_wrapped(|ui| {
-            ui.add_enabled_ui(!self.submit.busy(), |ui| {
-                for more in [1, 5, 10] {
-                    let amount = lot.bid + more;
-                    if amount <= max && ui.button(format!("Bid {amount}")).clicked() {
-                        send = Some(amount);
-                    }
-                }
-                ui.add(egui::DragValue::new(&mut self.bid).range(lot.bid + 1..=max));
-                if ui.add(widgets::primary_button("Bid this")).clicked() {
-                    send = Some(self.bid);
-                }
-            });
-            ui.label(RichText::new(format!("At most {max}")).color(Color32::WHITE));
-        });
+        let max = me.highest_bid.unwrap_or(0);
+        let send = self.bid.raise(ui, lot.bid, max, me.money, self.submit.busy());
         if let Some(amount) = send {
             let player = lot.pdga_number;
             self.act(cx, Act::Bid { player, amount });
@@ -596,12 +580,11 @@ impl DraftPage {
                         if ui.button("Pause").clicked() {
                             action = Some(Act::Pause);
                         }
-                        let hurry = if d.lot.is_some() {
-                            "Sell now"
-                        } else if d.on_clock == Some(cx.me) {
-                            "Pick for me"
-                        } else {
-                            "Pick for them"
+                        let whom = if d.on_clock == Some(cx.me) { "me" } else { "them" };
+                        let hurry = match &d.lot {
+                            Some(lot) => format!("Sell now for {}", lot.bid),
+                            None if d.is_auction() => format!("Put up a player for {whom}"),
+                            None => format!("Pick for {whom}"),
                         };
                         if ui
                             .button(hurry)
@@ -819,7 +802,7 @@ impl DraftPage {
                     };
                     if ui.add(widgets::primary_button(text)).clicked() {
                         self.submit.error = None;
-                        self.first_bid = 1;
+                        self.first_bid = Amount::new(1);
                         self.confirm = Some(Confirm::Choose(p.pdga_number, p.division));
                     }
                 }
@@ -904,7 +887,7 @@ impl DraftPage {
                     };
                     if ui.add(widgets::primary_button(text)).clicked() {
                         self.submit.error = None;
-                        self.first_bid = 1;
+                        self.first_bid = Amount::new(1);
                         self.confirm = Some(Confirm::Choose(number, p.division));
                     }
                 }
@@ -1054,24 +1037,26 @@ impl DraftPage {
                             });
                         }
                     }
-                    if auction {
-                        ui.horizontal(|ui| {
-                            ui.label("Your first bid");
-                            ui.add(egui::DragValue::new(first_bid).range(1..=max));
-                        });
-                    }
+                    // Without an auction there is no bid to be wrong
+                    let bid = if auction {
+                        first_bid.first(ui, max)
+                    } else {
+                        Some(1)
+                    };
                     if let Some(e) = error {
                         widgets::error(ui, e);
                     }
                     let button = if auction { "Put up" } else { "Pick" };
-                    widgets::dialog_buttons(ui, button, !open.is_empty(), busy)
+                    let ready = bid.is_some() && !open.is_empty();
+                    let (send, no) = widgets::dialog_buttons(ui, button, ready, busy);
+                    (bid.filter(|_| send), no)
                 });
-                if send {
+                if let Some(bid) = send {
                     let act = Act::Choose {
                         player: number,
                         division,
                         roster: self.roster,
-                        bid: self.first_bid,
+                        bid,
                     };
                     self.act(cx, act);
                 } else if (no || close) && !busy {

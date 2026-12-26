@@ -659,8 +659,8 @@ impl DraftModel {
             Self::Linear => "The same order every round: 1-2-3, 1-2-3. Good with last place first.",
             Self::RandomRounds => "The order of every round is drawn when the draft starts.",
             Self::Auction => {
-                "Take turns to put up a player. Everyone bids from the same budget, and the highest bid \
-                 gets the player."
+                "Take turns to put up a player that everyone can bid on. The highest bid wins when the time \
+                 is up. Everyone has the same budget for the whole draft."
             }
         }
     }

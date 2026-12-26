@@ -145,6 +145,21 @@ impl Setup {
         }
 
         let auction = s.model == DraftModel::Auction;
+        if auction {
+            widgets::section(ui, "Budget for each participant");
+            let least: i32 = rosters.iter().map(Roster::size).sum();
+            ui.horizontal_wrapped(|ui| {
+                ui.add(egui::DragValue::new(&mut s.budget).range(least..=1_000_000));
+                ui.label("to buy all players with");
+            });
+            widgets::muted(
+                ui,
+                &format!(
+                    "Click the number to write your own, at least {least}. The lowest bid is 1, and 1 is kept \
+                     for each empty slot, so that everyone can fill their roster."
+                ),
+            );
+        }
         widgets::section(
             ui,
             if auction {
@@ -168,6 +183,9 @@ impl Setup {
             ui,
             if s.seconds.is_none() {
                 "The draft waits for everyone. You can pick for someone who does not come."
+            } else if auction {
+                "For the one whose turn it is. When the time is up, a player is put up for them with a first \
+                 bid of 1: the first free one on their own list, or else the best rated one."
             } else {
                 "When the time is up, the first free player on their own list is chosen, or else the best \
                  rated one."
@@ -186,17 +204,20 @@ impl Setup {
                         ui.selectable_value(&mut s.bid_seconds, time, label);
                     }
                 });
-            widgets::section(ui, "Budget for each participant");
-            let least: i32 = rosters.iter().map(Roster::size).sum();
-            ui.add(egui::DragValue::new(&mut s.budget).range(least..=1_000_000));
             widgets::muted(
                 ui,
-                "The lowest bid is 1, and 1 is kept for each empty slot, so that everyone can fill their \
-                 roster.",
+                "Every new bid starts this time again. When nobody bids more, the player is sold.",
             );
         }
 
-        widgets::section(ui, "Order");
+        widgets::section(
+            ui,
+            if auction {
+                "Order to put up players"
+            } else {
+                "Order"
+            },
+        );
         ui.horizontal_wrapped(|ui| {
             for by in OrderBy::ALL {
                 ui.selectable_value(&mut s.order_by, by, by.label());

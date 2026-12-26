@@ -9,6 +9,7 @@ mod admin_tournament;
 mod api;
 mod app;
 mod background;
+mod bidding;
 mod bids_page;
 mod calendar;
 mod chat_page;
