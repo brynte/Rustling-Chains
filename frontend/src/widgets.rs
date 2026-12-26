@@ -2,6 +2,7 @@
 
 use crate::api::{Api, Load};
 use crate::background::Background;
+use crate::details::{self, Details, Who};
 use crate::portrait::portrait;
 use crate::route::Route;
 use crate::theme;
@@ -31,9 +32,23 @@ pub struct Cx<'a> {
     pub go: &'a mut Option<Route>,
     pub toasts: &'a mut Toasts,
     pub background: &'a mut Background,
+    pub details: &'a Details,
 }
 
-impl Cx<'_> {
+impl<'a> Cx<'a> {
+    /// A disc golfer in a row that can be opened. `key` tells the rows apart.
+    pub fn who(&self, tournament: i32, player: i32, key: impl std::hash::Hash + std::fmt::Debug) -> Who<'a> {
+        Who {
+            api: self.api,
+            details: self.details,
+            tournament,
+            player,
+            key: egui::Id::new(("who", player, key)),
+            link: true,
+            large: details::LARGE,
+        }
+    }
+
     /// Whether to show what only the owner of a tournament can do.
     pub fn owns(&self, owner_id: i32) -> bool {
         !self.plain && owner_id == self.me

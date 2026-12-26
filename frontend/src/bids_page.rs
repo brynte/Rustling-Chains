@@ -1,6 +1,7 @@
 //! Secret bids for free players.
 
 use crate::api::{Load, Submit};
+use crate::details::Who;
 use crate::league::{Bid, Bids, Registered};
 use crate::portrait::portrait;
 use crate::rosters::{name, Rosters};
@@ -205,6 +206,7 @@ impl BidsPage {
 
     fn dialog(&mut self, ctx: &egui::Context, cx: &mut Cx, left: i32) {
         let path = self.path();
+        let tournament = self.id;
         let Some(new) = &mut self.new else { return };
         if new.submit.poll(cx.api) {
             cx.toasts.add(ctx, "The bid is in");
@@ -214,13 +216,20 @@ impl BidsPage {
         }
         let mine = self.rosters.of(cx.me);
         let ((send, cancel), close) = widgets::dialog(ctx, "Bid", |ui| {
-            ui.horizontal(|ui| {
-                portrait(ui, cx.api, new.player.pdga_number, 56.0);
+            let who = Who {
+                link: false,
+                ..cx.who(tournament, new.player.pdga_number, "bid")
+            };
+            let mut right = 0.0;
+            let line = ui.horizontal(|ui| {
+                who.portrait(ui, 56.0);
                 ui.vertical(|ui| {
                     ui.label(RichText::new(&new.player.name).strong().size(18.0));
                     widgets::muted(ui, &new.player.about());
                 });
+                right = who.arrow(ui);
             });
+            who.show(ui, line.response.rect, right);
             ui.horizontal(|ui| {
                 ui.label("Your bid");
                 ui.add(egui::DragValue::new(&mut new.amount).range(0..=left.max(0)));

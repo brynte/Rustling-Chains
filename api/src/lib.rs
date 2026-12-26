@@ -163,6 +163,7 @@ pub fn routes() -> Vec<Route> {
         write_chat,
         remove_chat,
         get_profile,
+        get_career,
         my_calendar,
         new_calendar,
         calendar_feed,

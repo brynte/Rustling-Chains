@@ -313,6 +313,56 @@ pub async fn fill_in(db: &impl ConnectionTrait, tournament_id: i32, pool: &mut [
     Ok(())
 }
 
+#[derive(Serialize, JsonSchema, Debug)]
+pub struct Coming {
+    competition_id: i32,
+    name: String,
+    start_date: NaiveDate,
+    /// None when PDGA has no list yet for the divisions of the tournament
+    registered: Option<bool>,
+}
+
+/// All of a tournament's coming competitions, for one player.
+pub async fn coming(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: i32) -> Result<Vec<Coming>> {
+    let ids: Vec<i32> = competition_in_fantasy_tournament::Entity::find()
+        .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
+        .all(db)
+        .await
+        .map_err(db_error)?
+        .into_iter()
+        .map(|c| c.competition_id)
+        .collect();
+    let coming = competition::Entity::find()
+        .filter(competition::Column::Id.is_in(ids))
+        .filter(competition::Column::Status.eq(CompetitionStatus::NotStarted))
+        .filter(competition::Column::StartDate.gte(Utc::now().date_naive()))
+        .order_by_asc(competition::Column::StartDate)
+        .order_by_asc(competition::Column::Id)
+        .all(db)
+        .await
+        .map_err(db_error)?;
+    let divisions = of_tournaments(db, vec![tournament_id]).await?;
+    let lists = lists(db, coming.iter().map(|c| c.id).collect()).await?;
+    Ok(coming
+        .into_iter()
+        .map(|c| {
+            let mut list = lists
+                .get(&c.id)
+                .into_iter()
+                .flatten()
+                .filter(|p| divisions.contains(&p.division))
+                .peekable();
+            let known = list.peek().is_some();
+            Coming {
+                competition_id: c.id,
+                name: c.name.trim().to_owned(),
+                start_date: c.start_date,
+                registered: known.then(|| list.any(|p| p.pdga_number == pdga_number)),
+            }
+        })
+        .collect())
+}
+
 /// For the next competition of a tournament.
 pub async fn for_next(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Option<Registered>> {
     let ids: Vec<i32> = competition_in_fantasy_tournament::Entity::find()

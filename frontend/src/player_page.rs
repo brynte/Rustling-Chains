@@ -1,6 +1,7 @@
 //! A disc golfer: who has them, whether they play next, and how they have done.
 
 use crate::api::Load;
+use crate::details;
 use crate::league::Profile;
 use crate::portrait::portrait;
 use crate::route::Route;
@@ -60,15 +61,11 @@ impl PlayerPage {
                     ui.label("Nobody in the tournament has this player.");
                 }
             }
-            if let Some(next) = &p.next {
-                match p.plays_next {
-                    Some(true) => {
-                        ui.label(RichText::new(format!("Registered for {next}")).color(theme::UP));
-                    }
-                    Some(false) => widgets::error(ui, &format!("⚠ Not registered for {next}")),
-                    None => widgets::muted(ui, &format!("PDGA has no list of players for {next} yet.")),
-                }
-            }
+            ui.scope(|ui| {
+                details::compact(ui);
+                details::coming(ui, &p.coming);
+                cx.details.career(ui, cx.api, self.player);
+            });
             widgets::section(ui, "Results");
             widgets::muted(ui, "In the competitions that have been added to the site.");
             if p.results.is_empty() {

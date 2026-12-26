@@ -4,7 +4,9 @@ pub mod prelude;
 
 pub mod bench_score;
 pub mod bid;
+pub mod career;
 pub mod chat_message;
+pub mod dgpt_standing;
 pub mod chat_read;
 pub mod competition;
 pub mod competition_in_fantasy_tournament;

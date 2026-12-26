@@ -45,6 +45,7 @@ pub struct Profile {
     /// The next competition, and whether the player is registered, when that is known
     next: Option<String>,
     plays_next: Option<bool>,
+    coming: Vec<registration::Coming>,
     /// In competitions that the app has followed, the latest first
     results: Vec<Result_>,
 }
@@ -138,6 +139,7 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: i3
             .filter(|n| n.known)
             .map(|n| division.is_some_and(|d| n.has(pdga_number, d))),
         next: next.map(|n| n.competition),
+        coming: registration::coming(db, tournament_id, pdga_number).await?,
         results,
     })
 }

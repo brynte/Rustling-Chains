@@ -3,6 +3,7 @@
 //! that is done goes to `Practice` instead of the server.
 
 use crate::api::{Api, Load, Submit};
+use crate::details::Who;
 use crate::draft_plan;
 use crate::draft_setup::Setup;
 use crate::pick_order;
@@ -682,7 +683,7 @@ impl DraftPage {
             (Tab::Players, _) => self.player_list(ui, cx, d),
             (Tab::Wishes, _) => self.wish_list(ui, cx, d),
             (Tab::Teams, Some(d)) => self.teams(ui, cx, d),
-            (Tab::Picks, Some(d)) => picks(ui, cx, d),
+            (Tab::Picks, Some(d)) => picks(ui, cx, d, self.id),
             _ => {}
         }
     }
@@ -783,7 +784,8 @@ impl DraftPage {
         for p in &hits {
             let wished = self.wishes.contains(&p.pdga_number);
             let taken = d.and_then(|d| d.taken_by(p.pdga_number, cx.me));
-            player_row(ui, cx.api, p, gone(p), taken, |ui| {
+            let who = self.who(cx, p, "pool");
+            player_row(ui, who, p, gone(p), taken, |ui| {
                 if self.may_choose(cx, d, p.pdga_number, p.division) {
                     let text = if d.is_some_and(Draft::is_auction) {
                         "Put up"
@@ -853,7 +855,8 @@ impl DraftPage {
             let Some(p) = known.cloned() else { continue };
             let gone = d.is_some_and(|d| d.is_gone(number, p.division));
             let taken = d.and_then(|d| d.taken_by(number, cx.me));
-            player_row(ui, cx.api, &p, gone, taken, |ui| {
+            let who = self.who(cx, &p, "wish");
+            player_row(ui, who, &p, gone, taken, |ui| {
                 if ui.button("✖").on_hover_text("Remove").clicked() {
                     remove = Some(i);
                 }
@@ -884,6 +887,15 @@ impl DraftPage {
         if let Some(i) = remove {
             self.wishes.remove(i);
             self.wishes_changed = true;
+        }
+    }
+
+    /// Not a link away from here: the clock may be ticking, and leaving a practice
+    /// ends it.
+    fn who<'a>(&self, cx: &Cx<'a>, p: &PoolPlayer, list: &str) -> Who<'a> {
+        Who {
+            link: false,
+            ..cx.who(self.id, p.pdga_number, (list, p.division))
         }
     }
 
@@ -923,11 +935,22 @@ impl DraftPage {
                             .filter(|p| p.user_id == t.user_id && p.roster == roster)
                         {
                             let price = p.price.map_or(String::new(), |p| format!(" · {p}"));
-                            ui.horizontal(|ui| {
-                                portrait(ui, cx.api, p.pdga_number, 26.0);
-                                let text = format!("{} · {}{price}", p.division.label(), p.player);
-                                ui.add(egui::Label::new(RichText::new(text).size(14.0)).truncate());
+                            let who = Who {
+                                link: false,
+                                ..cx.who(self.id, p.pdga_number, ("team", roster))
+                            };
+                            let mut right = 0.0;
+                            let line = ui.horizontal(|ui| {
+                                who.portrait(ui, 26.0);
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    right = who.arrow(ui);
+                                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                                        let text = format!("{} · {}{price}", p.division.label(), p.player);
+                                        ui.add(egui::Label::new(RichText::new(text).size(14.0)).truncate());
+                                    });
+                                });
                             });
+                            who.show(ui, line.response.rect, right);
                         }
                     }
                 });
@@ -1072,8 +1095,8 @@ fn latest(ui: &mut Ui, cx: &Cx, d: &Draft) {
 }
 
 /// All of them in the order they were made.
-fn picks(ui: &mut Ui, cx: &Cx, d: &Draft) {
-    let rows = d.picks.iter().map(|p| {
+fn picks(ui: &mut Ui, cx: &Cx, d: &Draft, tournament: i32) {
+    let rows = d.picks.iter().enumerate().map(|(i, p)| {
         let mut about = p.division.label().to_owned();
         if let Some(roster) = d.roster_name(p.roster) {
             about += &format!(" · to {roster}");
@@ -1083,7 +1106,10 @@ fn picks(ui: &mut Ui, cx: &Cx, d: &Draft) {
         }
         let mine = p.user_id == cx.me;
         pick_order::Row {
-            player: p.pdga_number,
+            golfer: Who {
+                link: false,
+                ..cx.who(tournament, p.pdga_number, ("pick", i))
+            },
             name: &p.player,
             about,
             who: if mine { "you" } else { d.name(p.user_id) }.to_owned(),
@@ -1092,13 +1118,13 @@ fn picks(ui: &mut Ui, cx: &Cx, d: &Draft) {
     });
     // Nobody has turns of their own in an auction
     let teams = (!d.is_auction()).then_some(d.teams.len());
-    pick_order::show(ui, cx.api, teams, rows);
+    pick_order::show(ui, teams, rows);
 }
 
 /// `gone` when nobody can get the player any more; `taken` tells who has.
 fn player_row(
     ui: &mut Ui,
-    api: &Api,
+    who: Who,
     p: &PoolPlayer,
     gone: bool,
     taken: Option<String>,
@@ -1110,15 +1136,17 @@ fn player_row(
         .inner_margin(egui::Margin::symmetric(12, 6))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.horizontal(|ui| {
+            let mut right = 0.0;
+            let line = ui.horizontal(|ui| {
                 ui.scope(|ui| {
                     if gone {
                         ui.multiply_opacity(0.4);
                     }
-                    portrait(ui, api, p.pdga_number, 40.0);
+                    who.portrait(ui, 40.0);
                 });
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.push_id((p.pdga_number, p.division), buttons);
+                    right = who.arrow(ui);
                     ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                         ui.spacing_mut().item_spacing.y = 1.0;
                         let mut name = RichText::new(&p.name).strong();
@@ -1135,5 +1163,6 @@ fn player_row(
                     });
                 });
             });
+            who.show(ui, line.response.rect, right);
         });
 }

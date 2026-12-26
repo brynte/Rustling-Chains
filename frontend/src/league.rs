@@ -333,9 +333,17 @@ pub struct Profile {
     pub division: Option<Division>,
     pub rating: Option<i32>,
     pub owner: Option<Named>,
-    pub next: Option<String>,
-    pub plays_next: Option<bool>,
+    /// The tournament's coming competitions
+    pub coming: Vec<Coming>,
     pub results: Vec<PlayerResult>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Coming {
+    pub name: String,
+    pub start_date: NaiveDate,
+    /// None when PDGA has no list yet.
+    pub registered: Option<bool>,
 }
 
 #[cfg(test)]

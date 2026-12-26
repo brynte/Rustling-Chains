@@ -1,9 +1,9 @@
 //! What every participant's players scored in one competition.
 
-use crate::api::{Api, Load};
+use crate::api::Load;
+use crate::details::Who;
 use crate::league::{Joker, Played};
 use crate::live::{self, Ticker};
-use crate::portrait::portrait;
 use crate::route::Route;
 use crate::theme;
 use crate::types::{Competition, UserScores};
@@ -121,9 +121,9 @@ impl ScoresPage {
                                     _ => " · Captain",
                                 };
                             }
-                            let clicked = line(
+                            line(
                                 ui,
-                                Some((cx.api, s.player.id)),
+                                Some(cx.who(self.tournament, s.player.id, ("score", u.user.id))),
                                 RichText::new(text),
                                 RichText::new(s.score.to_string()),
                                 live.and_then(|l| {
@@ -134,12 +134,6 @@ impl ScoresPage {
                                     })
                                 }),
                             );
-                            if clicked {
-                                go = Some(Route::Player {
-                                    tournament: self.tournament,
-                                    player: s.player.id,
-                                });
-                            }
                         }
                     });
             }
@@ -155,32 +149,27 @@ impl ScoresPage {
 }
 
 /// Text to the left, after the picture of a disc golfer, and to the right a
-/// number after how it has changed. True when a disc golfer is clicked.
-fn line(
-    ui: &mut Ui,
-    player: Option<(&Api, i32)>,
-    left: RichText,
-    right: RichText,
-    change: Option<RichText>,
-) -> bool {
-    let mut clicked = false;
-    ui.horizontal(|ui| {
-        if let Some((api, number)) = player {
-            portrait(ui, api, number, 32.0);
+/// number after how it has changed.
+fn line(ui: &mut Ui, player: Option<Who>, left: RichText, right: RichText, change: Option<RichText>) {
+    let mut end = 0.0;
+    let line = ui.horizontal(|ui| {
+        if let Some(who) = player {
+            who.portrait(ui, 32.0);
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(right);
             if let Some(change) = change {
                 ui.label(change);
             }
+            if let Some(who) = player {
+                end = who.arrow(ui);
+            }
             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                let mut label = egui::Label::new(left).truncate();
-                if player.is_some() {
-                    label = label.sense(egui::Sense::click());
-                }
-                clicked = ui.add(label).clicked();
+                ui.add(egui::Label::new(left).truncate());
             });
         });
     });
-    clicked
+    if let Some(who) = player {
+        who.show(ui, line.response.rect, end);
+    }
 }

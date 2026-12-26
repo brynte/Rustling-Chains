@@ -4,7 +4,6 @@
 use crate::api::{Api, Load, Submit};
 use crate::league::Registered;
 use crate::lineup::LineupPanel;
-use crate::portrait::portrait;
 use crate::route::Route;
 use crate::status;
 use crate::theme;
@@ -232,8 +231,14 @@ impl PicksPage {
                 .inner_margin(egui::Margin::symmetric(12, 8))
                 .show(ui, |ui| {
                     ui.set_width(ui.available_width());
-                    ui.horizontal(|ui| {
-                        portrait(ui, cx.api, pick.pdga_number, 44.0);
+                    let mut who = cx.who(self.tournament, pick.pdga_number, "roster");
+                    if own && ui.available_width() < 450.0 {
+                        // Beside the buttons there must be room for the name
+                        who.large = 72.0;
+                    }
+                    let mut right = 0.0;
+                    let line = ui.horizontal(|ui| {
+                        who.portrait(ui, 44.0);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if own {
                                 let down = ui.add_enabled(editable && i + 1 < count, egui::Button::new("⏷"));
@@ -250,6 +255,7 @@ impl PicksPage {
                                 )
                                 .on_hover_text("PDGA number");
                             }
+                            right = who.arrow(ui);
                             ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
                                 ui.spacing_mut().item_spacing.y = 2.0;
                                 let same = text.trim() == pick.pdga_number.to_string();
@@ -258,20 +264,7 @@ impl PicksPage {
                                     Some(name) => name,
                                     None => "Unknown player",
                                 };
-                                let name = egui::Label::new(RichText::new(name).strong())
-                                    .truncate()
-                                    .sense(egui::Sense::click());
-                                if ui
-                                    .add(name)
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .on_hover_text("About the player")
-                                    .clicked()
-                                {
-                                    *cx.go = Some(Route::Player {
-                                        tournament: self.tournament,
-                                        player: pick.pdga_number,
-                                    });
-                                }
+                                ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
                                 let mut under = format!("Slot {}", pick.slot);
                                 if let Some(d) = pick.division.filter(|_| all && same) {
                                     under += &format!(" · {}", d.label());
@@ -295,6 +288,7 @@ impl PicksPage {
                             });
                         });
                     });
+                    who.show(ui, line.response.rect, right);
                 });
         }
         if let Some((a, b)) = swap {

@@ -43,6 +43,9 @@ async fn main() -> Result<(), rocket::Error> {
     tokio::spawn(async { service::draft::keep_time(api::get_db().await).await });
     tokio::spawn(async { service::pool::keep_updated(api::get_db().await).await });
 
+    // The standings of the Disc Golf Pro Tour
+    tokio::spawn(async { service::dgpt::keep_updated(api::get_db().await).await });
+
     // Who plays in the coming competitions
     tokio::spawn(async { service::registration::keep_updated(api::get_db().await).await });
 

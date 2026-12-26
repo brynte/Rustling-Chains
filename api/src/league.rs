@@ -11,6 +11,7 @@ use rocket_okapi::openapi;
 use sea_orm::DatabaseConnection;
 use serde::Deserialize;
 use service::bids::{self, Bids, NewBid};
+use service::career::{self, Career};
 use service::chat::{self, Board, Chat};
 use service::profile::{self, Profile};
 use service::registration::{self, Registered};
@@ -264,6 +265,14 @@ pub(crate) async fn get_profile(
     Ok(Json(
         profile::show(db.inner(), fantasy_tournament_id, pdga_number).await?,
     ))
+}
+
+/// How the disc golfer has done, according to StatMando
+#[openapi(tag = "League")]
+#[get("/player/<pdga_number>/career")]
+pub(crate) async fn get_career(user: UserAuthentication, db: &Db, pdga_number: i32) -> Answer<Career> {
+    user.to_user_model()?;
+    Ok(Json(career::of(db.inner(), pdga_number).await?))
 }
 
 /// The secret address of the user's calendar

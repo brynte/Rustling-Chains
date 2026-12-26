@@ -7,6 +7,7 @@ use crate::api::{segment, Api, Load, Submit};
 use crate::background::Background;
 use crate::bids_page::BidsPage;
 use crate::chat_page::ChatPage;
+use crate::details::Details;
 use crate::draft_page::DraftPage;
 use crate::login_form::{self, Mode, Sent};
 use crate::notifications::{NotificationsPage, INBOX};
@@ -75,6 +76,7 @@ pub struct App {
     plain: bool,
     toasts: Toasts,
     background: Background,
+    details: Details,
     version: Version,
     /// None while nobody is logged in.
     inbox: Option<Load<Inbox>>,
@@ -104,6 +106,7 @@ impl App {
             plain: false,
             toasts: Toasts::default(),
             background: Background::default(),
+            details: Details::default(),
             version: Version::default(),
             inbox: None,
             inbox_fetched: 0.0,
@@ -413,6 +416,7 @@ impl eframe::App for App {
             self.page = None;
         }
         let strip = self.background.show(ui, &self.api);
+        self.details.at(self.route);
         let mut cx = Cx {
             api: &self.api,
             me: me.id,
@@ -422,6 +426,7 @@ impl eframe::App for App {
             go: &mut go,
             toasts: &mut self.toasts,
             background: &mut self.background,
+            details: &self.details,
         };
         let route = self.route;
         let email = &mut self.email;
