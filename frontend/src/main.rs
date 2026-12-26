@@ -69,6 +69,7 @@ mod tournament;
 mod tournaments;
 mod trades_page;
 mod types;
+mod version;
 mod widgets;
 
 #[cfg(not(target_arch = "wasm32"))]

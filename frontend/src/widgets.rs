@@ -215,7 +215,14 @@ pub fn dialog<R>(ctx: &egui::Context, title: &str, add: impl FnOnce(&mut Ui) -> 
             ui.set_width((ui.ctx().content_rect().width() - 60.0).min(340.0));
             ui.heading(title);
             ui.add_space(4.0);
-            add(ui)
+            // What is taller than the window scrolls, below the title. Without
+            // the least height it would keep the height that it had at first.
+            let room = (ui.ctx().content_rect().height() - 110.0).max(80.0);
+            egui::ScrollArea::vertical()
+                .max_height(room)
+                .min_scrolled_height(room)
+                .show(ui, add)
+                .inner
         });
     let close = modal.should_close();
     (modal.inner, close)

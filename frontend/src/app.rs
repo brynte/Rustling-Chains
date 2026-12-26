@@ -23,6 +23,7 @@ use crate::tournament::TournamentPage;
 use crate::tournaments::TournamentsPage;
 use crate::trades_page::TradesPage;
 use crate::types::{Inbox, Me};
+use crate::version::Version;
 use crate::widgets::{Ask, Cx, Toasts};
 use egui::RichText;
 use serde_json::json;
@@ -74,6 +75,7 @@ pub struct App {
     plain: bool,
     toasts: Toasts,
     background: Background,
+    version: Version,
     /// None while nobody is logged in.
     inbox: Option<Load<Inbox>>,
     inbox_fetched: f64,
@@ -102,6 +104,7 @@ impl App {
             plain: false,
             toasts: Toasts::default(),
             background: Background::default(),
+            version: Version::default(),
             inbox: None,
             inbox_fetched: 0.0,
             announced: None,
@@ -317,17 +320,17 @@ impl App {
     }
 }
 
-/// Says that this is another view than one's own. True when it is to end.
-fn plain_bar(ui: &mut egui::Ui) -> bool {
+/// Something to know on every page, with a button. True when it is clicked.
+fn info_bar(ui: &mut egui::Ui, id: &'static str, text: &str, button: &str, enabled: bool) -> bool {
     let frame = egui::Frame::new()
         .fill(theme::INFO)
         .inner_margin(egui::Margin::symmetric(14, 8));
-    egui::Panel::top("plain")
+    egui::Panel::top(id)
         .frame(frame)
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.label(RichText::new("You see this as a participant does.").color(egui::Color32::WHITE));
-                ui.button("Back to my view").clicked()
+                ui.label(RichText::new(text).color(egui::Color32::WHITE));
+                ui.add_enabled(enabled, egui::Button::new(button)).clicked()
             })
             .inner
         })
@@ -385,7 +388,27 @@ impl eframe::App for App {
             }
         }
         self.top_bar(ui, &me, &mut go);
-        if self.plain && plain_bar(ui) {
+        if self.version.newer(ui.ctx(), &self.api) {
+            let text = match self.route {
+                Route::Practice(_) => {
+                    "There is a new version of Rustling Chains. Reloading ends your practice draft."
+                }
+                _ => "There is a new version of Rustling Chains.",
+            };
+            // What waits to be added would be lost.
+            if info_bar(ui, "version", text, "Reload", !self.background.busy()) {
+                reload();
+            }
+        }
+        if self.plain
+            && info_bar(
+                ui,
+                "plain",
+                "You see this as a participant does.",
+                "Back to my view",
+                true,
+            )
+        {
             self.plain = false;
             self.page = None;
         }
@@ -523,6 +546,16 @@ fn set_hash(route: Route) {
         l.set_hash(&route.hash()).ok();
     }
 }
+
+#[cfg(target_arch = "wasm32")]
+fn reload() {
+    if let Some(l) = location() {
+        l.reload().ok();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn reload() {}
 
 #[cfg(not(target_arch = "wasm32"))]
 fn origin() -> String {

@@ -72,6 +72,11 @@ impl Background {
         done
     }
 
+    /// Something is being added, or waits for it. It ends if the page is left.
+    pub fn busy(&self) -> bool {
+        self.running.is_some()
+    }
+
     /// A strip at the bottom of the page, when there is something to tell.
     /// Returns its height.
     pub fn show(&mut self, ui: &mut Ui, api: &Api) -> f32 {

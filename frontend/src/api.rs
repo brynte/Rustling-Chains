@@ -61,6 +61,14 @@ impl Api {
         })
     }
 
+    /// The page that starts the app, as the site has it now.
+    pub fn front_page(&self) -> Pending<String> {
+        let url = format!("{}/", self.base.trim_end_matches("/api"));
+        let mut request = ehttp::Request::get(url);
+        request.headers.insert("Cache-Control", "no-cache");
+        self.send(request, |text| Ok(text.to_owned()))
+    }
+
     /// Sends a change. The server answers with a sentence that is not needed.
     pub fn post(&self, path: &str, body: Option<&impl Serialize>) -> Pending<()> {
         self.change(ehttp::Method::POST, path, body)
