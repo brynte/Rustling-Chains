@@ -4,6 +4,7 @@
 use crate::admin::db_error;
 use crate::calendar::client;
 use crate::dgpt::{self, Standing};
+use crate::divisions::{of_tournaments, Division};
 use crate::error::GenericError;
 use chrono::{Datelike, NaiveDate, Utc};
 use entity::{career, player};
@@ -63,6 +64,8 @@ pub struct Career {
     dgpt: Option<String>,
     /// The name of the account
     instagram: Option<String>,
+    /// The only ones that are counted; empty for all
+    divisions: Vec<Division>,
     /// This year and the ones before, and last the whole career
     summaries: Vec<Summary>,
     latest: Vec<Event>,
@@ -159,13 +162,16 @@ fn sum<'a>(year: Option<i32>, events: impl Iterator<Item = &'a Event>) -> Summar
     s
 }
 
-fn career(row: &career::Model, this_year: i32, standings: Vec<Standing>) -> Career {
+/// With no divisions, everything is counted.
+fn career(row: &career::Model, this_year: i32, standings: Vec<Standing>, divisions: Vec<Division>) -> Career {
     let mut events: Vec<Event> = serde_json::from_str(&row.events).unwrap_or_default();
+    events.retain(|e| divisions.is_empty() || divisions.iter().any(|d| d.to_string() == e.division));
     events.sort_by_key(|e| std::cmp::Reverse(e.date));
     let years = (0..YEARS).map(|n| Some(this_year - n));
     Career {
         dgpt: None,
         instagram: None,
+        divisions,
         url: row.page.as_ref().map(|p| format!("{SITE}/player/{p}/profile")),
         summaries: years.chain([None]).map(|year| sum(year, events.iter())).collect(),
         latest: events.into_iter().take(LATEST).collect(),
@@ -183,13 +189,18 @@ fn fresh(row: &career::Model) -> bool {
         && (row.events == "[]" || row.events.contains("\"id\":"))
 }
 
-pub async fn of(db: &impl ConnectionTrait, player: i32) -> Result<Career> {
+/// In the divisions of the tournament, if one is given.
+pub async fn of(db: &impl ConnectionTrait, player: i32, tournament: Option<i32>) -> Result<Career> {
+    let divisions = match tournament {
+        Some(id) => of_tournaments(db, vec![id]).await?,
+        None => Vec::new(),
+    };
     let row = up_to_date(db, player).await?;
     let standings = dgpt::of(db, player, row.page.as_deref()).await?;
     Ok(Career {
         dgpt: dgpt::page(player, &standings),
         instagram: instagram(player),
-        ..career(&row, Utc::now().year(), standings)
+        ..career(&row, Utc::now().year(), standings, divisions)
     })
 }
 
@@ -360,7 +371,11 @@ mod tests {
             events: serde_json::to_string(&read(&page()).unwrap()).unwrap(),
             fetched_at: Utc::now().fixed_offset(),
         };
-        let c = career(&row, 2026, Vec::new());
+        let only = |d| career(&row, 2026, Vec::new(), vec![d]);
+        let amateur = only(Division::MA1);
+        assert!(amateur.latest.is_empty() && amateur.summaries.iter().all(|s| s.events == 0));
+        assert_eq!(only(Division::MPO).summaries[3].events, 4);
+        let c = career(&row, 2026, Vec::new(), Vec::new());
         let short: Vec<_> = c
             .summaries
             .iter()

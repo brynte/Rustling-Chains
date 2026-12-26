@@ -7,6 +7,7 @@ use crate::links;
 use crate::portrait::portrait;
 use crate::route::Route;
 use crate::theme;
+use crate::types::Division;
 use crate::widgets;
 use chrono::{Datelike, NaiveDate, Utc};
 use egui::{Id, Rect, RichText, Ui};
@@ -23,6 +24,8 @@ pub struct Career {
     pub url: Option<String>,
     pub dgpt: Option<String>,
     pub instagram: Option<String>,
+    /// The tournament's, and the only ones that are counted.
+    pub divisions: Vec<Division>,
     pub summaries: Vec<Summary>,
     pub latest: Vec<Event>,
     pub standings: Vec<Standing>,
@@ -60,7 +63,7 @@ pub struct Standing {
 /// What has been fetched, and which boxes are open.
 #[derive(Default)]
 pub struct Details {
-    careers: RefCell<HashMap<i32, Load<Career>>>,
+    careers: RefCell<HashMap<(i32, i32), Load<Career>>>,
     profiles: RefCell<HashMap<(i32, i32), Load<Profile>>>,
     open: RefCell<HashSet<Id>>,
     route: Cell<Option<Route>>,
@@ -87,17 +90,21 @@ impl Details {
         // Someone may have got the player since, and what failed is tried again
         self.profiles.borrow_mut().remove(&(tournament, player));
         let mut careers = self.careers.borrow_mut();
-        if matches!(careers.get(&player).and_then(|c| c.get()), Some(Err(_))) {
-            careers.remove(&player);
+        if matches!(
+            careers.get(&(tournament, player)).and_then(|c| c.get()),
+            Some(Err(_))
+        ) {
+            careers.remove(&(tournament, player));
         }
     }
 
-    /// How the player has done.
-    pub fn career(&self, ui: &mut Ui, api: &Api, player: i32) {
+    /// How the player has done, in the divisions of the tournament.
+    pub fn career(&self, ui: &mut Ui, api: &Api, tournament: i32, player: i32) {
         let mut careers = self.careers.borrow_mut();
-        let load = careers
-            .entry(player)
-            .or_insert_with(|| Load::new(api.get(&format!("/player/{player}/career"))));
+        let load = careers.entry((tournament, player)).or_insert_with(|| {
+            let path = format!("/player/{player}/career?tournament={tournament}");
+            Load::new(api.get(&path))
+        });
         load.poll(api);
         match load.get() {
             None => {
@@ -185,7 +192,7 @@ impl Who<'_> {
                 coming(ui, &p.coming);
             });
         }
-        self.details.career(ui, self.api, self.player);
+        self.details.career(ui, self.api, self.tournament, self.player);
         if self.link {
             let route = Route::Player {
                 tournament: self.tournament,
@@ -242,6 +249,9 @@ fn career(ui: &mut Ui, c: &Career, player: i32) {
     if let Some(s) = c.summaries.iter().find(|s| s.year == Some(last_year)) {
         title(ui, &played(s.events, last_year));
     }
+    if let Some(text) = counted(&c.divisions) {
+        small(ui, &text);
+    }
     if c.summaries.iter().any(|s| s.events > 0) {
         egui::Grid::new("summaries")
             .spacing([12.0, 3.0])
@@ -271,7 +281,7 @@ fn career(ui: &mut Ui, c: &Career, player: i32) {
             widgets::muted(ui, &format!("Career winnings ${}", thousands(all.cash)));
         }
     } else {
-        widgets::muted(ui, "StatMando has no results for this player.");
+        widgets::muted(ui, "StatMando has no such results for this player.");
     }
     if !c.standings.is_empty() {
         title(ui, "DGPT World Standings");
@@ -321,6 +331,18 @@ fn played(events: usize, year: i32) -> String {
     }
 }
 
+/// "Only events in MPO and FPO are counted."
+fn counted(divisions: &[Division]) -> Option<String> {
+    let names: Vec<&str> = divisions.iter().map(|d| d.label()).collect();
+    let (last, others) = names.split_last()?;
+    let all = if others.is_empty() {
+        (*last).to_owned()
+    } else {
+        format!("{} and {last}", others.join(", "))
+    };
+    Some(format!("Only events in {all} are counted."))
+}
+
 fn standing(s: &Standing) -> String {
     match (s.place, s.points) {
         (Some(place), Some(points)) => format!("{}: #{place}, {} points", s.season, thousands(points)),
@@ -354,6 +376,13 @@ mod tests {
         );
         assert_eq!(played(31, 2026), "Played 31 tournaments in 2026");
         assert_eq!(played(1, 2026), "Played 1 tournament in 2026");
+        let counted = |names: &str| counted(&serde_json::from_str::<Vec<Division>>(names).unwrap());
+        assert_eq!(counted("[]"), None);
+        assert_eq!(counted(r#"["MPO"]"#).unwrap(), "Only events in MPO are counted.");
+        assert_eq!(
+            counted(r#"["MPO","FPO","MA1"]"#).unwrap(),
+            "Only events in MPO, FPO and MA1 are counted."
+        );
         let s = |place, points| Standing {
             season: 2025,
             place,

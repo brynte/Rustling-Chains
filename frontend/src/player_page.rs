@@ -64,7 +64,7 @@ impl PlayerPage {
             ui.scope(|ui| {
                 details::compact(ui);
                 details::coming(ui, &p.coming);
-                cx.details.career(ui, cx.api, self.player);
+                cx.details.career(ui, cx.api, self.tournament, self.player);
             });
             widgets::section(ui, "Results");
             widgets::muted(ui, "In the competitions that have been added to the site.");

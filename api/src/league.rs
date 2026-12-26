@@ -267,12 +267,18 @@ pub(crate) async fn get_profile(
     ))
 }
 
-/// How the disc golfer has done, according to StatMando
+/// How the disc golfer has done, according to StatMando. With a tournament,
+/// only in its divisions
 #[openapi(tag = "League")]
-#[get("/player/<pdga_number>/career")]
-pub(crate) async fn get_career(user: UserAuthentication, db: &Db, pdga_number: i32) -> Answer<Career> {
+#[get("/player/<pdga_number>/career?<tournament>")]
+pub(crate) async fn get_career(
+    user: UserAuthentication,
+    db: &Db,
+    pdga_number: i32,
+    tournament: Option<i32>,
+) -> Answer<Career> {
     user.to_user_model()?;
-    Ok(Json(career::of(db.inner(), pdga_number).await?))
+    Ok(Json(career::of(db.inner(), pdga_number, tournament).await?))
 }
 
 /// The secret address of the user's calendar
