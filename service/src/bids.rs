@@ -83,6 +83,10 @@ async fn spent(db: &impl ConnectionTrait, id: i32) -> Result<HashMap<i32, i32>> 
     Ok(all)
 }
 
+pub(crate) async fn left(db: &impl ConnectionTrait, id: i32, rules: &BidRules, user: i32) -> Result<i32> {
+    Ok(rules.budget - spent(db, id).await?.get(&user).copied().unwrap_or(0))
+}
+
 #[derive(Serialize, JsonSchema, Debug)]
 pub struct Bid {
     id: i32,

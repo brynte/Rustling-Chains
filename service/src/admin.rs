@@ -863,9 +863,19 @@ async fn refresh_bench(db: &impl ConnectionTrait, tournament_id: i32) -> Result<
 
 pub async fn delete_tournament(db: &DatabaseConnection, id: i32) -> Result<()> {
     let txn = begin(db).await?;
-    find_tournament(&txn, id).await?;
+    let is_main = find_tournament(&txn, id).await?.parent_id.is_none();
+    // Its computer players are nowhere else, but those of a part are in the others
+    let computers = if is_main {
+        crate::computer::show(&txn, id).await?.ids()
+    } else {
+        Vec::new()
+    };
     delete_with_parts(&txn, id).await?;
-    commit(txn).await
+    commit(txn).await?;
+    for computer in computers {
+        delete_user(db, 0, computer).await?;
+    }
+    Ok(())
 }
 
 pub(crate) async fn delete_with_parts(txn: &DatabaseTransaction, id: i32) -> Result<()> {
@@ -1189,6 +1199,7 @@ pub async fn set_score(db: &DatabaseConnection, tournament_id: i32, new: SetScor
             placement: Set(None),
             tied_with: Set(None),
             multiplier: NotSet,
+            bonus: NotSet,
         }
         .insert(&txn)
         .await

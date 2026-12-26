@@ -158,6 +158,8 @@ pub struct UserScore {
     pub tied_with: u32,
     /// In percent
     pub multiplier: i32,
+    /// For a difficult course, in percent
+    pub bonus: i32,
     /// False for those on the bench, unless they fill in
     pub counts: bool,
 }

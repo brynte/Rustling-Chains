@@ -98,6 +98,12 @@ async fn look(db: &DatabaseConnection) -> Result<()> {
         if let Err(e) = look_at(db, t).await {
             error!("Unable to look for notifications in tournament {}: {e:?}", t.id);
         }
+        if let Err(e) = crate::guillotine::look_at(db, t).await {
+            error!("Unable to eliminate anyone in tournament {}: {e:?}", t.id);
+        }
+        if let Err(e) = crate::computer::look_at(db, t).await {
+            error!("The computer could not play in tournament {}: {e:?}", t.id);
+        }
         if let Err(e) = crate::bids::look_at(db, t).await {
             error!("Unable to decide the bids in tournament {}: {e:?}", t.id);
         }
@@ -232,13 +238,13 @@ async fn look_at(db: &DatabaseConnection, t: &fantasy_tournament::Model) -> Resu
 }
 
 /// The page that a notification is about, within the tournament.
-fn page_of(key: &str, user: i32) -> String {
+pub(crate) fn page_of(key: &str, user: i32) -> String {
     let mut parts = key.split(':');
     match parts.next().unwrap_or_default() {
         "draft" | "turn" | "outbid" => "draft".to_owned(),
         "bids" => "bids".to_owned(),
         "trade" => "trades".to_owned(),
-        "notice" => String::new(),
+        "notice" | "out" => String::new(),
         "report" => format!("report/{}", parts.nth(1).unwrap_or_default()),
         _ => format!("user/{user}/picks"),
     }
@@ -279,7 +285,7 @@ fn open_body(next: Option<&NextCompetition>, missing: &[Missing]) -> String {
     body
 }
 
-/// Does nothing if the user has been told already.
+/// Does nothing if the user has been told already, or is the computer.
 pub(crate) async fn tell(
     db: &impl ConnectionTrait,
     user: i32,
@@ -287,6 +293,9 @@ pub(crate) async fn tell(
     news: News,
     mail: bool,
 ) -> Result<()> {
+    if crate::computer::is_one(db, user).await? {
+        return Ok(());
+    }
     notification::Entity::insert(notification::ActiveModel {
         id: NotSet,
         user_id: Set(user),
@@ -297,6 +306,7 @@ pub(crate) async fn tell(
         created_at: Set(Utc::now().fixed_offset()),
         read: Set(false),
         mail: Set(mail),
+        push: Set(true),
     })
     .on_conflict(
         OnConflict::columns([notification::Column::UserId, notification::Column::Key])

@@ -29,6 +29,8 @@ pub struct ApiPlayer {
     /// With commas between, for more holes than there may be
     #[serde(default)]
     pub pars: Option<String>,
+    #[serde(default)]
+    pub rating: Option<i32>,
 }
 
 mod serde_things {

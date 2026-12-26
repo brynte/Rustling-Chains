@@ -23,6 +23,72 @@ pub struct Rules {
     pub bids: Option<BidRules>,
     /// Participants can trade players with each other
     pub trades: bool,
+    /// What the points here are worth in the total of a main tournament and its
+    /// parts, in percent; none for all of them
+    pub weight: Option<u32>,
+    /// Those who did best count, instead of the first in the roster
+    pub best_ball: bool,
+    pub hard_course: Option<HardCourse>,
+    pub keepers: Option<KeeperRules>,
+    /// Pick one player for each competition, never the same again
+    pub one_and_done: bool,
+    /// Guess who wins each division
+    pub tips: Option<TipRules>,
+    /// Pick one player from each group, made by rating
+    pub groups: Option<GroupRules>,
+    /// Meet another participant in each competition
+    pub matches: Option<MatchRules>,
+    /// The last in each competition is out
+    pub guillotine: bool,
+    /// Participants can let the computer play for them for a while
+    pub autopilot: bool,
+}
+
+/// More points when a course plays harder than usual.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct HardCourse {
+    /// In percent, for each throw in a round
+    pub per_throw: u32,
+    pub most: u32,
+}
+
+impl HardCourse {
+    /// `over` is as in `CompetitionInfo::hardness`. An easy course takes nothing.
+    pub(crate) fn percent(&self, over: f64) -> i32 {
+        let bonus = over.max(0.0) * f64::from(self.per_throw);
+        bonus.round().min(f64::from(self.most)) as i32
+    }
+}
+
+/// Players who stay when a season ends.
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct KeeperRules {
+    pub count: u32,
+    /// They cost the pick of the round that they were drafted in
+    pub cost_round: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct TipRules {
+    /// For each winner that is right
+    pub winner: i32,
+    /// For the closest guess of the winning score
+    pub closest: i32,
+    /// They are added to the standings, instead of only having their own
+    pub in_standings: bool,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct GroupRules {
+    pub groups: u32,
+    /// How many of the players that count, best first
+    pub counting: u32,
+}
+
+#[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
+pub struct MatchRules {
+    /// Also a win for being in the better half
+    pub median: bool,
 }
 
 #[derive(Serialize, Deserialize, JsonSchema, Clone, Debug, PartialEq)]
@@ -55,6 +121,31 @@ impl Rules {
                 return bad("There is no such time");
             }
         }
+        if self.weight.is_some_and(|w| w > 1_000) {
+            return bad("The weight must be between 0 and 1000 %");
+        }
+        if let Some(h) = &self.hard_course {
+            if !(1..=50).contains(&h.per_throw) || !(1..=200).contains(&h.most) {
+                return bad("The bonus must be 1 to 50 % for each throw, and at most 200 %");
+            }
+        }
+        if self
+            .keepers
+            .as_ref()
+            .is_some_and(|k| !(1..=50).contains(&k.count))
+        {
+            return bad("Between 1 and 50 players can be kept");
+        }
+        if let Some(t) = &self.tips {
+            if ![t.winner, t.closest].iter().all(|p| (0..=1_000).contains(p)) {
+                return bad("A tip can give at most 1000 points");
+            }
+        }
+        if let Some(g) = &self.groups {
+            if !(2..=10).contains(&g.groups) || !(1..=g.groups).contains(&g.counting) {
+                return bad("There can be 2 to 10 groups, and no more players can count");
+            }
+        }
         Ok(())
     }
 }
@@ -65,6 +156,22 @@ pub(crate) fn of(tournament: &fantasy_tournament::Model) -> Rules {
         .as_deref()
         .and_then(|json| serde_json::from_str(json).ok())
         .unwrap_or_default()
+}
+
+/// What a new sub-tournament starts with.
+pub(crate) fn for_sub(main: &fantasy_tournament::Model) -> Result<Option<String>> {
+    if main.rules.is_none() {
+        return Ok(None);
+    }
+    let rules = Rules {
+        weight: None,
+        keepers: None,
+        guillotine: false,
+        ..of(main)
+    };
+    serde_json::to_string(&rules)
+        .map(Some)
+        .map_err(|_| GenericError::UnknownError("The rules could not be saved"))
 }
 
 pub(crate) async fn find(db: &impl ConnectionTrait, id: i32) -> Result<fantasy_tournament::Model> {
@@ -83,7 +190,13 @@ pub async fn update(db: &impl ConnectionTrait, id: i32, new: Rules) -> Result<()
     new.check()?;
     let json = serde_json::to_string(&new)
         .map_err(|_| GenericError::UnknownError("The rules could not be saved"))?;
-    let mut tournament = find(db, id).await?.into_active_model();
+    let before = find(db, id).await?;
+    let mut tournament = before.clone().into_active_model();
+    if new.guillotine != before.guillotine_since.is_some() {
+        // What has been played already does not eliminate anyone
+        let since = new.guillotine.then(|| chrono::Utc::now().fixed_offset());
+        tournament.guillotine_since = Set(since);
+    }
     tournament.rules = Set(Some(json));
     tournament.update(db).await.map_err(db_error)?;
     Ok(())

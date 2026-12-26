@@ -169,6 +169,21 @@ pub struct Made {
     pub price: Option<i32>,
     /// Where in the order this was, to return to when it is undone
     turn: usize,
+    /// Stayed from last season, for the pick of this round
+    #[serde(default)]
+    pub kept: Option<i32>,
+}
+
+/// A player who stays with a participant from last season.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Keep {
+    pub user: i32,
+    pub player: i32,
+    pub division: Division,
+    /// From 1. None gives up the last rounds.
+    pub round: Option<i32>,
+    /// In an auction
+    pub price: Option<i32>,
 }
 
 /// The player that is being bid for.
@@ -280,6 +295,71 @@ impl Draft {
         }
     }
 
+    /// Before anyone has picked: these are in the rosters already. Those that there
+    /// is no room for are left out.
+    pub fn keep(&mut self, keeps: &[Keep]) {
+        let people = self.order.len();
+        let rounds = (self.turns.len() / people.max(1)) as i32;
+        let mut given_up: Vec<(i32, i32)> = Vec::new();
+        for k in keeps {
+            if !self.order.contains(&k.user) || self.free(k.user, 0, k.division) <= 0 {
+                continue;
+            }
+            let free = |r: &i32| !given_up.contains(&(k.user, *r));
+            let wanted = k.round.unwrap_or(rounds).clamp(1, rounds);
+            // Two from the same round cost an earlier one too
+            let round = (1..=wanted)
+                .rev()
+                .find(free)
+                .or_else(|| (wanted..=rounds).find(free))
+                .unwrap_or(rounds);
+            given_up.push((k.user, round));
+            self.give(k.user, k.player, 0, k.division, None);
+            let price = self.is_auction().then(|| k.price.unwrap_or(0));
+            // One must be left for each empty slot
+            let most = (self.money(k.user) - self.empty(k.user)).max(0);
+            if let Some(made) = self.picks.last_mut() {
+                made.kept = Some(round);
+                made.price = price.map(|p| p.min(most));
+            }
+        }
+        if self.is_auction() {
+            // Everyone is passed over when they are full
+            given_up.clear();
+        }
+        let mut at = 0;
+        self.turns.retain(|u| {
+            at += 1;
+            !given_up.contains(&(*u, ((at - 1) / people.max(1)) as i32 + 1))
+        });
+        self.turn = 0;
+        if self.turns.is_empty() {
+            self.status = DraftStatus::Done;
+        } else {
+            self.settle();
+        }
+    }
+
+    /// The round that each player was picked in, and what they cost.
+    pub fn rounds(&self) -> Vec<(i32, i32, Option<i32>)> {
+        let mut used: Vec<(i32, i32)> = self
+            .picks
+            .iter()
+            .filter_map(|p| Some((p.user, p.kept?)))
+            .collect();
+        self.picks
+            .iter()
+            .map(|p| {
+                let round = p.kept.unwrap_or_else(|| {
+                    let free = (1..).find(|r| !used.contains(&(p.user, *r))).unwrap_or(1);
+                    used.push((p.user, free));
+                    free
+                });
+                (p.player, round, p.price)
+            })
+            .collect()
+    }
+
     pub fn is_auction(&self) -> bool {
         self.settings.model == DraftModel::Auction
     }
@@ -292,7 +372,7 @@ impl Draft {
         }
     }
 
-    fn divisions_of(&self, roster: usize) -> &[Division] {
+    pub(crate) fn divisions_of(&self, roster: usize) -> &[Division] {
         match roster {
             0 => &self.divisions,
             n => self.subs.get(n - 1).map_or(&[], |r| &r.divisions),
@@ -459,6 +539,7 @@ impl Draft {
             slot,
             price,
             turn: self.turn,
+            kept: None,
         });
         self.lot = None;
         self.turn += 1;
@@ -605,7 +686,7 @@ impl Draft {
         if self.lot.take().is_none() {
             let last = self
                 .picks
-                .pop()
+                .pop_if(|p| p.kept.is_none())
                 .ok_or(GenericError::Conflict("There is nothing to undo"))?;
             self.turn = last.turn;
         }
@@ -951,5 +1032,36 @@ mod tests {
         assert!(!enough(&[&own, &common], 2, false, count(8, 7)));
         assert!(enough(&[&own, &common], 2, false, count(12, 4)));
         assert!(enough(&[&own, &common], 2, true, count(4, 4)));
+    }
+
+    #[test]
+    fn kept_players_cost_their_round() {
+        let keep = |user, player, round| Keep {
+            user,
+            player,
+            division: MPO,
+            round,
+            price: Some(150),
+        };
+        let mut d = draft(DraftModel::Snake, 2, 3, &[MPO]);
+        let (a, b) = (d.order[0], d.order[1]);
+        d.keep(&[keep(a, 90, Some(1)), keep(b, 91, None), keep(99, 92, None)]);
+        assert_eq!(d.picks.len(), 2);
+        // Rounds of 2: a b, b a, a b, without a's first and b's last
+        assert_eq!(d.turns, [b, b, a, a]);
+        assert!(d.undo().is_err());
+        for player in 1..=4 {
+            let user = d.on_clock().unwrap();
+            d.choose(user, player, 0, MPO, 0).unwrap();
+        }
+        assert_eq!(d.status, DraftStatus::Done);
+        let rounds: Vec<_> = d.rounds().into_iter().map(|(p, r, _)| (p, r)).collect();
+        assert_eq!(rounds, [(90, 1), (91, 3), (1, 1), (2, 2), (3, 2), (4, 3)]);
+
+        let mut d = draft(DraftModel::Auction, 2, 3, &[MPO]);
+        let budget = d.settings.budget;
+        d.keep(&[keep(a, 90, Some(1))]);
+        assert_eq!(d.money(a), budget - 150.min(budget - 2));
+        assert_eq!(d.empty(a), 2);
     }
 }

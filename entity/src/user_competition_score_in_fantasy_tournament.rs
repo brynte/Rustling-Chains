@@ -19,6 +19,8 @@ pub struct Model {
     pub tied_with: Option<i32>,
     /// In percent, already in the score; more than 100 for a captain
     pub multiplier: i32,
+    /// For a difficult course, in percent and already in the score
+    pub bonus: i32,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

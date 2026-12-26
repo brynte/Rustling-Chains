@@ -145,6 +145,11 @@ impl Scoring {
     }
 }
 
+/// In percent.
+pub(crate) fn with_bonus(score: i32, bonus: i32) -> i32 {
+    (f64::from(score) * f64::from(100 + bonus) / 100.0).round() as i32
+}
+
 fn presets() -> Vec<Preset> {
     let preset = |name, about, places| Preset {
         name,
@@ -243,6 +248,7 @@ pub async fn update(db: &DatabaseConnection, tournament_id: i32, new: Scoring) -
             counts.get(&(score.competition_id, score.pdga_number)),
             score.multiplier,
         );
+        let points = with_bonus(points, score.bonus);
         if points != score.score {
             let mut score = score.into_active_model();
             score.score = Set(points);

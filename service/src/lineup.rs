@@ -162,6 +162,19 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32, user_id: i32) -
     })
 }
 
+/// The joker that somebody has planned to play next.
+pub(crate) async fn planned(
+    db: &impl ConnectionTrait,
+    tournament_id: i32,
+    user_id: i32,
+) -> Result<Option<Joker>> {
+    let plan = lineup_plan::Entity::find_by_id((tournament_id, user_id))
+        .one(db)
+        .await
+        .map_err(db_error)?;
+    Ok(Joker::read(plan.and_then(|p| p.joker).as_deref()))
+}
+
 pub async fn choose(db: &impl ConnectionTrait, tournament_id: i32, user_id: i32, new: Choice) -> Result<()> {
     let rules = rules::show(db, tournament_id).await?;
     if !members(db, tournament_id).await?.contains(&user_id) {

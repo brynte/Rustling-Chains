@@ -2,6 +2,7 @@
 //! the user's own can be changed.
 
 use crate::api::{Api, Load, Submit};
+use crate::keepers::KeepersPanel;
 use crate::league::Registered;
 use crate::lineup::LineupPanel;
 use crate::route::Route;
@@ -29,6 +30,7 @@ pub struct PicksPage {
     add: Option<(String, Submit)>,
     /// Only on the user's own page.
     lineup: Option<LineupPanel>,
+    keepers: Option<KeepersPanel>,
     registered: Load<Option<Registered>>,
 }
 
@@ -54,6 +56,7 @@ impl PicksPage {
             save: Submit::default(),
             add: None,
             lineup: (user == cx.me).then(|| LineupPanel::new(cx, tournament)),
+            keepers: None,
             registered: Load::new(cx.api.get(&format!("{base}/registered"))),
         }
     }
@@ -147,6 +150,7 @@ impl PicksPage {
                 status::warning(ui, status, None, false);
                 status::absent(ui, status, None);
                 let bids = status.rules.bids.is_some();
+                let keeps = status.rules.keepers.is_some();
                 if status::panel(ui, status) {
                     self.status.reload(cx.api.get(&status_path(self.tournament)));
                 }
@@ -155,6 +159,12 @@ impl PicksPage {
                 }
                 if let Some(lineup) = &mut self.lineup {
                     lineup.show(ui, cx);
+                }
+                if keeps {
+                    let id = self.tournament;
+                    self.keepers
+                        .get_or_insert_with(|| KeepersPanel::new(cx, id))
+                        .show(ui, cx);
                 }
             }
         }

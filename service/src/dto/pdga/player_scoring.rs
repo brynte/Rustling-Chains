@@ -91,6 +91,7 @@ pub struct PlayerScore {
     pub holes: Vec<(u8, u8)>,
     pub throws: u8,
     pub round_to_par: i16,
+    pub rating: Option<i32>,
     pub placement: u16,
     pub started: PlayerStatus,
     pub division: Division,
@@ -126,6 +127,7 @@ impl PlayerScore {
             pdga_number: api.pdga_number,
             throws: api.throws,
             round_to_par: api.round_to_par,
+            rating: api.rating,
             hole_scores: api
                 .hole_scores
                 .iter()

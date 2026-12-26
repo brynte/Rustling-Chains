@@ -169,6 +169,33 @@ pub(crate) fn counting(playing: &[fantasy_pick::Model], limits: &HashMap<Divisio
     chosen
 }
 
+/// The picks that count when the best do, of those who are compared with each
+/// other: `best` in all, or as many from each division as `limits` says.
+pub(crate) fn best(
+    scored: &[(&fantasy_pick::Model, i32)],
+    limits: Option<&HashMap<Division, i32>>,
+    best: i32,
+) -> HashSet<i32> {
+    let mut order: Vec<_> = scored.iter().collect();
+    order.sort_by_key(|(p, score)| (-score, p.pick_number, p.id));
+    let Some(limits) = limits else {
+        return order
+            .iter()
+            .take(best.max(0) as usize)
+            .map(|(p, _)| p.id)
+            .collect();
+    };
+    let mut left = limits.clone();
+    order
+        .into_iter()
+        .filter(|(p, _)| {
+            let free = left.get_mut(&p.division.clone().into()).filter(|n| **n > 0);
+            free.map(|n| *n -= 1).is_some()
+        })
+        .map(|(p, _)| p.id)
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -203,5 +230,11 @@ mod tests {
         assert_eq!(sorted(&[(MPO, 2), (FPO, 2)]), [10, 30, 40]);
         assert_eq!(sorted(&[(MPO, 1), (FPO, 0)]), [10]);
         assert_eq!(sorted(&[(MPO, 9), (FPO, 9), (MP40, 1)]).len(), 5);
+
+        let points = [3, 0, 9, 7, 7];
+        let scored: Vec<_> = playing.iter().zip(points).collect();
+        assert_eq!(best(&scored, None, 2), HashSet::from([30, 40]));
+        let one_each = HashMap::from([(MPO, 1), (FPO, 1)]);
+        assert_eq!(best(&scored, Some(&one_each), 0), HashSet::from([40, 30]));
     }
 }

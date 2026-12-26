@@ -442,6 +442,8 @@ impl CompetitionInfo {
         fantasy_tournament_id: u32,
     ) -> Result<(), GenericError> {
         self.make_sure_all_players_exist_in_db(db).await?;
+        crate::matches::pair(db, fantasy_tournament_id as i32, self.competition_id as i32).await?;
+        crate::sides::save(db, self, fantasy_tournament_id as i32).await?;
         let (mut user_scores, benched): (Vec<_>, Vec<_>) = self
             .get_user_scores(db, fantasy_tournament_id)
             .await?

@@ -359,9 +359,17 @@ pub async fn end(db: &DatabaseConnection, tournament_id: i32, how: EndSeason) ->
         .exec(&txn)
         .await
         .map_err(db_error)?;
+    // Everyone is in it again
+    entity::elimination::Entity::delete_many()
+        .filter(entity::elimination::Column::FantasyTournamentId.eq(tournament_id))
+        .exec(&txn)
+        .await
+        .map_err(db_error)?;
+    let stay = crate::keepers::settle(&txn, tournament_id, how.clear_rosters).await?;
     if how.clear_rosters {
         fantasy_pick::Entity::delete_many()
             .filter(fantasy_pick::Column::FantasyTournamentId.eq(tournament_id))
+            .filter(fantasy_pick::Column::Id.is_not_in(stay))
             .exec(&txn)
             .await
             .map_err(db_error)?;

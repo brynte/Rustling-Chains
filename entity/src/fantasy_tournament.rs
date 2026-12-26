@@ -25,6 +25,8 @@ pub struct Model {
     pub bids_decided_at: Option<DateTimeWithTimeZone>,
     /// The picks here are also for the sub-tournaments, in order of priority
     pub whole_roster: bool,
+    /// Only what is played from then on can eliminate someone
+    pub guillotine_since: Option<DateTimeWithTimeZone>,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

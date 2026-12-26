@@ -11,8 +11,13 @@ mod app;
 mod background;
 mod bidding;
 mod bids_page;
+/// The server's own, for practice drafts.
+#[allow(dead_code)]
+#[path = "../../service/src/brain.rs"]
+mod brain;
 mod calendar;
 mod chat_page;
+mod computers_page;
 mod countries;
 mod create_dialog;
 mod details;
@@ -20,8 +25,6 @@ mod division_fields;
 mod draft_notes;
 mod draft_page;
 mod draft_plan;
-/// The server's own, for practice drafts.
-#[allow(dead_code)]
 #[path = "../../service/src/draft_rules.rs"]
 mod draft_rules;
 mod draft_setup;
@@ -45,9 +48,12 @@ mod error {
 }
 mod broadcast;
 mod event_picker;
+mod formats;
+mod formats_page;
 mod forum;
 mod forum_post;
 mod invite_dialog;
+mod keepers;
 mod league;
 mod lineup;
 mod links;
@@ -64,6 +70,7 @@ mod player_page;
 mod points_page;
 mod portrait;
 mod practice;
+mod push;
 mod report_page;
 mod roster_fields;
 mod rosters;
@@ -72,6 +79,7 @@ mod rules_page;
 mod scores;
 mod season_page;
 mod settings_dialog;
+mod sides_page;
 mod status;
 mod theme;
 mod tournament;

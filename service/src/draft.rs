@@ -2,12 +2,14 @@
 //! The rules are in `draft_rules`; here they are stored and the time is kept.
 
 use crate::admin::{begin, commit, db_error};
+use crate::computer;
 use crate::draft_notes::{self, Note};
 use crate::draft_plan::{self, Plan};
-use crate::draft_rules::{enough, Draft, DraftSettings, DraftStatus, OrderBy, Roster};
+use crate::draft_rules::{enough, Draft, DraftSettings, DraftStatus, Made, OrderBy, Roster};
 use crate::dto::Division;
 use crate::error::GenericError;
 use crate::get_user_participants_in_tournament;
+use crate::keepers;
 use crate::notify::{tell, News};
 use crate::parts;
 use crate::status::{full_name, members};
@@ -296,23 +298,31 @@ async fn start_with(db: &DatabaseConnection, id: i32, new: StartDraft, planned: 
         ));
     }
 
+    let keeps = keepers::for_draft(&txn, id).await?;
     let picks = fantasy_pick::Entity::find()
-        .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments.clone()));
+        .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments.clone()))
+        .filter(fantasy_pick::Column::Player.is_not_in(keeps.iter().map(|k| k.player)));
     if picks.count(&txn).await.map_err(db_error)? > 0 {
         if !remove_picks {
             return Err(GenericError::Conflict(
                 "There are picks already. They have to be removed for a draft",
             ));
         }
-        fantasy_pick::Entity::delete_many()
-            .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments))
-            .exec(&txn)
-            .await
-            .map_err(db_error)?;
     }
+    fantasy_pick::Entity::delete_many()
+        .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments))
+        .exec(&txn)
+        .await
+        .map_err(db_error)?;
 
     let started = Utc::now().timestamp();
-    let d = Draft::new(settings, order, main, subs, started, &mut rand::thread_rng());
+    let mut d = Draft::new(settings, order, main, subs, started, &mut rand::thread_rng());
+    if !keeps.is_empty() {
+        d.keep(&keeps);
+        for made in &d.picks {
+            insert_pick(&txn, &t, made).await?;
+        }
+    }
     save(&txn, id, &d, d.time()).await?;
     draft_plan::forget(&txn, id).await?;
     let name = full_name(&txn, &t).await?;
@@ -427,6 +437,10 @@ pub enum Action {
     Undo,
     /// Do not wait for the one on the clock
     Hurry,
+    /// It plays for these
+    Computer {
+        users: Vec<i32>,
+    },
     /// The clock says so, unless someone was just in time
     TimeUp,
 }
@@ -496,6 +510,17 @@ pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()>
             d.undo()?;
             d.seconds_left = None;
         }
+        Action::Computer { ref users } => {
+            let players = computer::candidates(&players(&txn, id).await?);
+            let wishes = match d.on_clock() {
+                Some(user) => wishes(&txn, id, user).await?,
+                None => Vec::new(),
+            };
+            if !computer::decide(&mut d, users, &wishes, &players)? {
+                // The clock goes on
+                return Ok(());
+            }
+        }
         // The time was for someone who has left
         Action::Hurry | Action::TimeUp if passed => {}
         Action::Hurry | Action::TimeUp => {
@@ -529,19 +554,10 @@ pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()>
             .map_err(db_error)?;
     }
     for new in d.picks.iter().filter(|p| !before.contains(p)) {
-        let to = &rosters[new.roster];
-        fantasy_pick::Entity::insert(fantasy_pick::ActiveModel {
-            id: NotSet,
-            user: Set(new.user),
-            player: Set(new.player),
-            fantasy_tournament_id: Set(to.id),
-            pick_number: Set(new.slot),
-            division: Set(new.division.into()),
-            benched: Set(new.slot > to.max_picks_per_user - to.bench_size),
-        })
-        .exec(&txn)
-        .await
-        .map_err(db_error)?;
+        insert_pick(&txn, &rosters[new.roster], new).await?;
+    }
+    if d.status == DraftStatus::Done {
+        keepers::forget(&txn, id).await?;
     }
     let time = seconds.or_else(|| d.time());
     save(&txn, id, &d, time).await?;
@@ -552,6 +568,22 @@ pub async fn act(db: &DatabaseConnection, id: i32, action: Action) -> Result<()>
         }
     }
     commit(txn).await
+}
+
+async fn insert_pick(db: &impl ConnectionTrait, to: &fantasy_tournament::Model, made: &Made) -> Result<()> {
+    fantasy_pick::Entity::insert(fantasy_pick::ActiveModel {
+        id: NotSet,
+        user: Set(made.user),
+        player: Set(made.player),
+        fantasy_tournament_id: Set(to.id),
+        pick_number: Set(made.slot),
+        division: Set(made.division.into()),
+        benched: Set(made.slot > to.max_picks_per_user - to.bench_size),
+    })
+    .exec(db)
+    .await
+    .map_err(db_error)?;
+    Ok(())
 }
 
 /// Ends the draft and gives back the players that were picked in it.
@@ -567,9 +599,17 @@ pub async fn cancel(db: &DatabaseConnection, id: i32) -> Result<()> {
         .ok_or(GenericError::Conflict("No draft is going on"))?;
     let d: Draft = serde_json::from_str(&row.state).map_err(broken)?;
     let tournaments = std::iter::once(id).chain(d.subs.iter().map(|r| r.tournament));
-    // There were none when it started, and none can be made beside it
+    // Those who are kept from last season were there when it started, and none can
+    // be made beside it
+    let kept: Vec<i32> = d
+        .picks
+        .iter()
+        .filter(|p| p.kept.is_some())
+        .map(|p| p.player)
+        .collect();
     fantasy_pick::Entity::delete_many()
         .filter(fantasy_pick::Column::FantasyTournamentId.is_in(tournaments))
+        .filter(fantasy_pick::Column::Player.is_not_in(kept))
         .exec(&txn)
         .await
         .map_err(db_error)?;
@@ -600,6 +640,9 @@ pub async fn keep_time(db: DatabaseConnection) {
                 }
             }
             Err(e) => error!("Unable to look for drafts: {e}"),
+        }
+        if let Err(e) = computer::go_on(&db).await {
+            error!("The computer could not go on with the drafts: {e:?}");
         }
         if let Err(e) = draft_plan::look(&db).await {
             error!("Unable to look for planned drafts: {e:?}");

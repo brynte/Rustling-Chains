@@ -16,6 +16,8 @@ pub struct Model {
     pub read: bool,
     /// Still to be sent by e-mail
     pub mail: bool,
+    /// Still to be pushed to the user's phones
+    pub push: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

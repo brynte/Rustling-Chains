@@ -88,6 +88,7 @@ impl AccountPage {
         }
 
         self.appearance(ui, cx);
+        crate::push::section(ui);
         self.mail_settings(ui, cx);
         self.calendar(ui, cx);
 

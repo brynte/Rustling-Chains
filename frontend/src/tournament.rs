@@ -240,6 +240,19 @@ impl TournamentPage {
             if rules.is_some_and(|r| r.trades) {
                 to(ui, "Trade offers", Route::Trades(id));
             }
+            if self.parts.ok().is_some_and(|p| !p.subs.is_empty()) {
+                to(ui, "Total standings", Route::Total(id));
+            }
+            if rules.is_some_and(|r| r.matches.is_some()) {
+                to(ui, "Head to head", Route::Matches(id));
+            }
+            if rules.is_some_and(|r| r.guillotine) {
+                to(ui, "Guillotine", Route::Guillotine(id));
+            }
+            if rules.is_some_and(|r| r.one_and_done || r.tips.is_some() || r.groups.is_some()) {
+                to(ui, "Side games", Route::Sides(id));
+            }
+            to(ui, "Computer players", Route::Computers(id));
             to(ui, "Season", Route::Season(id));
             to(ui, "Points", Route::Points(id));
             to(ui, "Rules", Route::Rules(id));

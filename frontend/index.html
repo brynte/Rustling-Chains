@@ -12,6 +12,7 @@
   <link data-trunk rel="copy-file" href="icon-round.png" />
   <link data-trunk rel="copy-file" href="icon-maskable.png" />
   <link data-trunk rel="copy-file" href="manifest.json" />
+  <link data-trunk rel="copy-file" href="sw.js" />
   <link rel="manifest" href="/manifest.json" />
   <link rel="apple-touch-icon" href="/icon-192.png" />
   <link data-trunk rel="rust" data-bin="rustling_chains" data-wasm-opt="0" />
@@ -99,6 +100,45 @@
         if (e.target === canvas && e.relatedTarget === link) e.stopImmediatePropagation();
       }, true);
       link.addEventListener('mouseleave', e => { if (e.relatedTarget !== canvas) pass(e); });
+    }
+  </script>
+  <script>
+    // Notifications on this device. push.rs reads the state and calls the others.
+    {
+      const can = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+      let state = can ? 'busy' : 'unsupported';
+      const post = async (path, body) => {
+        const r = await fetch('/api/push/' + path, { method: 'POST',
+          headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+        if (!r.ok) throw new Error('The server did not accept it');
+      };
+      const now = async () => (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
+      const look = async () => {
+        state = Notification.permission === 'denied' ? 'denied' : (await now()) ? 'on' : 'off';
+      };
+      const run = async job => {
+        state = 'busy';
+        try { await job(); await look(); } catch (e) { state = 'error:' + (e.message || e); }
+      };
+      window.pushes = {
+        state: () => state,
+        on: () => can && run(async () => {
+          if (await Notification.requestPermission() !== 'granted') return;
+          await navigator.serviceWorker.register('/sw.js');
+          const { pushManager } = await navigator.serviceWorker.ready;
+          const r = await fetch('/api/push/key');
+          if (!r.ok) throw new Error('The server gave no key');
+          const s = await pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: await r.json() });
+          try { await post('subscribe', s.toJSON()); } catch (e) { await s.unsubscribe(); throw e; }
+        }),
+        off: () => can && run(async () => {
+          const s = await now();
+          if (!s) return;
+          await s.unsubscribe();
+          await post('unsubscribe', { endpoint: s.endpoint });
+        }),
+      };
+      if (can) look().catch(() => { state = 'off'; });
     }
   </script>
   <div id="loading">Loading…</div>

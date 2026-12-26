@@ -5,7 +5,7 @@ use crate::deals::{named, user_names, Named};
 use crate::error::GenericError;
 use crate::notify::{tell, News};
 use crate::rules::find;
-use crate::status::members;
+use crate::status::everyone;
 use chrono::{DateTime, Duration, Utc};
 use entity::{chat_message, chat_read, fantasy_tournament};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
@@ -55,7 +55,7 @@ async fn room(
     if let Some(main) = t.parent_id {
         t = find(db, main).await?;
     }
-    if !admin && t.owner != user && !members(db, t.id).await?.contains(&user) {
+    if !admin && t.owner != user && !everyone(db, t.id).await?.contains(&user) {
         return Err(GenericError::NotPermitted(
             "The chat is for those who take part in the tournament",
         ));
@@ -199,7 +199,7 @@ pub async fn set_notice(db: &impl ConnectionTrait, id: i32, text: &str) -> Resul
     }
     let now = Utc::now();
     if let Some(text) = &text {
-        for user in members(db, t.id).await? {
+        for user in everyone(db, t.id).await? {
             if user == t.owner {
                 continue;
             }

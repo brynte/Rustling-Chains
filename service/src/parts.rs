@@ -5,6 +5,7 @@
 use crate::admin::{begin, checked_name, commit, db_error, delete_with_parts, MAX_PICKS};
 use crate::dto::CreateTournament;
 use crate::error::GenericError;
+use crate::rules;
 use entity::{fantasy_tournament, fantasy_tournament_division};
 use rocket_okapi::okapi::schemars::{self, JsonSchema};
 use sea_orm::ActiveValue::{NotSet, Set};
@@ -130,6 +131,7 @@ pub async fn create(db: &DatabaseConnection, main_id: i32, new: CreateTournament
             "A sub-tournament cannot have its own sub-tournaments",
         ));
     }
+    let sub_rules = rules::for_sub(&main)?;
     let sub = fantasy_tournament::ActiveModel {
         id: NotSet,
         name: Set(name),
@@ -139,7 +141,8 @@ pub async fn create(db: &DatabaseConnection, main_id: i32, new: CreateTournament
         shared_slots: Set(new.shared_slots),
         scoring: Set(main.scoring),
         parent_id: Set(Some(main_id)),
-        rules: Set(main.rules),
+        // What is only for the main tournament's own standings is not taken over
+        rules: Set(sub_rules),
         ..Default::default()
     }
     .insert(&txn)

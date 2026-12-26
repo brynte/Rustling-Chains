@@ -47,6 +47,7 @@ impl UserScore {
             placement: Set(Some(self.placement as i32)),
             tied_with: Set(Some(self.tied_with as i32)),
             multiplier: Set(self.multiplier),
+            bonus: Set(self.bonus),
         }
     }
 }
@@ -247,6 +248,96 @@ impl CompetitionInfo {
         all
     }
 
+    /// How many throws over par a player with a rating of 1000 needs for a round, by
+    /// what the players did and their ratings, where 10 is one throw. The divisions
+    /// can play different layouts.
+    pub(crate) fn hardness(&self) -> HashMap<Division, f64> {
+        let mut all: HashMap<Division, Vec<f64>> = HashMap::new();
+        for p in self.rounds.iter().flat_map(|r| &r.players) {
+            if let (PlayerStatus::Finished, Some(rating)) = (&p.started, p.rating) {
+                let over = f64::from(p.round_to_par) + f64::from(rating - 1000) / 10.0;
+                all.entry(p.division).or_default().push(over);
+            }
+        }
+        all.retain(|_, rounds| rounds.len() >= MIN_ROUNDS);
+        all.into_iter().map(|(d, rounds)| (d, median(rounds))).collect()
+    }
+
+    /// The placement, and how many share it. Only the division that somebody was
+    /// picked in counts. With points for the holes, those who missed the cut keep
+    /// what theirs gave.
+    fn placements(&self, holes: bool) -> Result<HashMap<(i32, Division), (u32, u32)>, GenericError> {
+        let mut played = HashMap::new();
+        for p in self.get_current_player_scores()? {
+            played
+                .entry((p.pdga_number as i32, p.division))
+                .or_insert((u32::from(p.placement), p.tied_with()));
+        }
+        if holes {
+            for p in self.rounds.iter().flat_map(|r| &r.players) {
+                if !p.holes.is_empty() {
+                    played.entry((p.pdga_number as i32, p.division)).or_insert((0, 0));
+                }
+            }
+        }
+        Ok(played)
+    }
+
+    /// What each player gives in a tournament, without captains.
+    pub(crate) async fn player_points(
+        &self,
+        db: &impl ConnectionTrait,
+        fantasy_tournament_id: i32,
+    ) -> Result<HashMap<(i32, Division), i32>, GenericError> {
+        let rules = crate::rules::show(db, fantasy_tournament_id).await?;
+        let scoring = crate::scoring::of_tournament(db, fantasy_tournament_id).await?;
+        let level: CompetitionLevel = self.saved_level(db).await?;
+        let (holes, hard) = (self.hole_counts(), self.hardness());
+        Ok(self
+            .placements(scoring.holes.is_some())?
+            .into_iter()
+            .map(|((player, division), (place, tied))| {
+                let points = scoring.points(place, tied, &level, holes.get(&player), 100);
+                let bonus = rules
+                    .hard_course
+                    .as_ref()
+                    .map_or(0, |h| h.percent(hard.get(&division).copied().unwrap_or_default()));
+                ((player, division), crate::scoring::with_bonus(points, bonus))
+            })
+            .collect())
+    }
+
+    /// Those in the first place of a division, and their score over or under par.
+    pub(crate) fn winners(&self, division: Division) -> Option<(Vec<i32>, i32)> {
+        let first: Vec<i32> = self
+            .get_current_player_scores()
+            .ok()?
+            .into_iter()
+            .filter(|p| p.division == division && p.placement == 1)
+            .map(|p| p.pdga_number as i32)
+            .collect();
+        let one = *first.first()?;
+        let score = self
+            .rounds
+            .iter()
+            .filter(|r| r.label != RoundLabel::Playoff)
+            .flat_map(|r| &r.players)
+            .filter(|p| p.pdga_number as i32 == one && p.division == division)
+            .map(|p| i32::from(p.round_to_par))
+            .sum();
+        Some((first, score))
+    }
+
+    async fn saved_level(&self, db: &impl ConnectionTrait) -> Result<CompetitionLevel, GenericError> {
+        Ok(competition::Entity::find_by_id(self.competition_id as i32)
+            .one(db)
+            .await
+            .map_err(|_| GenericError::UnknownError("Unable to find competition"))?
+            .ok_or(GenericError::NotFound("Competition not found"))?
+            .level
+            .into())
+    }
+
     /// What everyone's players have scored, also those on the bench.
     pub(super) async fn get_user_scores(
         &self,
@@ -257,35 +348,13 @@ impl CompetitionInfo {
         let tournament = crate::rules::find(db, id).await?;
         let rules = crate::rules::of(&tournament);
         let scoring = crate::scoring::of_tournament(db, id).await?;
-        let level: CompetitionLevel = competition::Entity::find_by_id(self.competition_id as i32)
-            .one(db)
-            .await
-            .map_err(|_| GenericError::UnknownError("Unable to find competition"))?
-            .ok_or(GenericError::NotFound("Competition not found"))?
-            .level
-            .into();
+        let level = self.saved_level(db).await?;
         let lineups = crate::lineup::lock(db, id, self.competition_id as i32, &rules).await?;
         let holes = self.hole_counts();
         let holder = crate::whole::holder(db, id).await?;
         let limits = crate::whole::limits(db, id).await?;
 
-        // The placement, and how many share it. Only the division that somebody was
-        // picked in counts
-        let mut played: HashMap<(i32, Division), (u32, u32)> = HashMap::new();
-        for p in self.get_current_player_scores()? {
-            played
-                .entry((p.pdga_number as i32, p.division))
-                .or_insert((u32::from(p.placement), p.tied_with()));
-        }
-        if scoring.holes.is_some() {
-            // Those who missed the cut keep what their holes gave
-            for p in self.rounds.iter().flat_map(|r| &r.players) {
-                if !p.holes.is_empty() {
-                    played.entry((p.pdga_number as i32, p.division)).or_insert((0, 0));
-                }
-            }
-        }
-
+        let mut played = self.placements(scoring.holes.is_some())?;
         if limits.is_some() {
             // Whoever has played keeps the place after a missed cut, and those who
             // never start leave it to the next
@@ -311,23 +380,44 @@ impl CompetitionInfo {
             }
         }
 
+        let hard = self.hardness();
+        let bonus = |division: Division| {
+            rules
+                .hard_course
+                .as_ref()
+                .map_or(0, |h| h.percent(hard.get(&division).copied().unwrap_or_default()))
+        };
         let mut scores = Vec::new();
         for ((user, _), picks) in groups {
             let lineup = lineups.get(&user).copied().unwrap_or_default();
             let amount = picks.len() as i32;
-            let chosen = limits.as_ref().map(|l| crate::whole::counting(&picks, l));
+            let mut points = HashMap::new();
+            for pick in &picks {
+                let division = pick.division.clone().into();
+                let (placement, tied_with) = played[&(pick.player, division)];
+                let multiplier = lineup.multiplier(pick.player, &rules);
+                let score = scoring.points(placement, tied_with, &level, holes.get(&pick.player), multiplier);
+                points.insert(pick.id, crate::scoring::with_bonus(score, bonus(division)));
+            }
+            let chosen = if rules.best_ball {
+                let scored: Vec<_> = picks.iter().map(|p| (p, points[&p.id])).collect();
+                let most = tournament.max_picks_per_user - tournament.bench_size;
+                Some(crate::whole::best(&scored, limits.as_ref(), most))
+            } else {
+                limits.as_ref().map(|l| crate::whole::counting(&picks, l))
+            };
             for pick in picks {
                 let (placement, tied_with) = played[&(pick.player, pick.division.clone().into())];
-                let multiplier = lineup.multiplier(pick.player, &rules);
                 scores.push(UserScore {
                     user,
-                    score: scoring.points(placement, tied_with, &level, holes.get(&pick.player), multiplier),
+                    score: points[&pick.id],
                     competition_id: self.competition_id,
                     pdga_num: pick.player as u32,
                     fantasy_tournament_id,
                     placement,
                     tied_with,
-                    multiplier,
+                    multiplier: lineup.multiplier(pick.player, &rules),
+                    bonus: bonus(pick.division.clone().into()),
                     counts: lineup.bench_counts()
                         || match &chosen {
                             Some(chosen) => chosen.contains(&pick.id),
@@ -365,6 +455,9 @@ impl CompetitionInfo {
         }
     }
 }
+
+/// Fewer say too little about the course.
+const MIN_ROUNDS: usize = 5;
 
 /// Going by one round. Giving up before the first hole is not to play.
 fn takes_part(status: &PlayerStatus, has_holes: bool, over: bool) -> bool {
@@ -474,5 +567,29 @@ impl From<CompetitionLevel> for sea_orm_active_enums::CompetitionLevel {
             CompetitionLevel::CTier => sea_orm_active_enums::CompetitionLevel::CTier,
             CompetitionLevel::League => sea_orm_active_enums::CompetitionLevel::League,
         }
+    }
+}
+
+/// Unlike the mean it is not moved by those who gave up, who PDGA gives 888 or 999
+/// throws.
+fn median(mut all: Vec<f64>) -> f64 {
+    all.sort_by(f64::total_cmp);
+    let half = all.len() / 2;
+    match all.len() {
+        0 => 0.0,
+        n if n % 2 == 1 => all[half],
+        _ => (all[half - 1] + all[half]) / 2.0,
+    }
+}
+
+#[cfg(test)]
+mod hardness_tests {
+    use super::median;
+
+    #[test]
+    fn those_who_gave_up_do_not_count() {
+        assert_eq!(median(vec![2.0, 830.0, 1.0]), 2.0);
+        assert_eq!(median(vec![4.0, 1.0, 3.0, 930.0]), 3.5);
+        assert_eq!(median(vec![]), 0.0);
     }
 }

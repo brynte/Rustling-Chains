@@ -172,7 +172,15 @@ pub(crate) async fn not_playing(
     Ok(absent.into_iter().map(|p| named(&names, p)).collect())
 }
 
+/// Those who have not been eliminated.
 pub(crate) async fn members(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Vec<i32>> {
+    let mut all = everyone(db, tournament_id).await?;
+    let out = crate::guillotine::out(db, tournament_id).await?;
+    all.retain(|u| !out.iter().any(|o| o.user_id == *u));
+    Ok(all)
+}
+
+pub(crate) async fn everyone(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Vec<i32>> {
     Ok(user_in_fantasy_tournament::Entity::find()
         .filter(user_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))
         .filter(

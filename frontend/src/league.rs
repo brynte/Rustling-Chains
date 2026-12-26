@@ -32,6 +32,49 @@ pub struct Rules {
     pub bench_boosts: u32,
     pub bids: Option<BidRules>,
     pub trades: bool,
+    /// What the points are worth in the total, in percent.
+    pub weight: Option<u32>,
+    pub best_ball: bool,
+    pub hard_course: Option<HardCourse>,
+    pub keepers: Option<KeeperRules>,
+    pub one_and_done: bool,
+    pub tips: Option<TipRules>,
+    pub groups: Option<GroupRules>,
+    pub matches: Option<MatchRules>,
+    pub guillotine: bool,
+    /// Participants may let the computer play for them.
+    pub autopilot: bool,
+}
+
+/// In percent.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct HardCourse {
+    pub per_throw: u32,
+    pub most: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct KeeperRules {
+    pub count: u32,
+    pub cost_round: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct TipRules {
+    pub winner: i32,
+    pub closest: i32,
+    pub in_standings: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct GroupRules {
+    pub groups: u32,
+    pub counting: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct MatchRules {
+    pub median: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

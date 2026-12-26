@@ -8,8 +8,10 @@ use crate::background::Background;
 use crate::bids_page::BidsPage;
 use crate::broadcast::Popup;
 use crate::chat_page::ChatPage;
+use crate::computers_page::ComputersPage;
 use crate::details::Details;
 use crate::draft_page::DraftPage;
+use crate::formats_page::FormatPage;
 use crate::forum::ForumPage;
 use crate::forum_post::ForumPostPage;
 use crate::links;
@@ -23,6 +25,7 @@ use crate::route::{invite_token, reset_token, Route};
 use crate::rules_page::RulesPage;
 use crate::scores::ScoresPage;
 use crate::season_page::SeasonPage;
+use crate::sides_page::SidesPage;
 use crate::theme::{self, Theme};
 use crate::tournament::TournamentPage;
 use crate::tournaments::TournamentsPage;
@@ -53,6 +56,9 @@ enum Page {
     Bids(BidsPage),
     Trades(TradesPage),
     Chat(ChatPage),
+    Format(FormatPage),
+    Sides(SidesPage),
+    Computers(ComputersPage),
     Report(ReportPage),
     Player(PlayerPage),
     Forum(ForumPage),
@@ -473,6 +479,11 @@ impl eframe::App for App {
             Route::Bids(id) => Page::Bids(BidsPage::new(&cx, id)),
             Route::Trades(id) => Page::Trades(TradesPage::new(&cx, id)),
             Route::Chat(id) => Page::Chat(ChatPage::new(&cx, id)),
+            Route::Total(id) => Page::Format(FormatPage::total(&cx, id)),
+            Route::Matches(id) => Page::Format(FormatPage::matches(&cx, id)),
+            Route::Guillotine(id) => Page::Format(FormatPage::guillotine(&cx, id)),
+            Route::Sides(id) => Page::Sides(SidesPage::new(&cx, id)),
+            Route::Computers(id) => Page::Computers(ComputersPage::new(&cx, id)),
             Route::Practice(id) => Page::Draft(DraftPage::practice(&cx, id)),
             Route::Report {
                 tournament,
@@ -528,6 +539,9 @@ impl eframe::App for App {
                                     Page::Bids(p) => p.show(ui, &mut cx),
                                     Page::Trades(p) => p.show(ui, &mut cx),
                                     Page::Chat(p) => p.show(ui, &mut cx),
+                                    Page::Format(p) => p.show(ui, &mut cx),
+                                    Page::Sides(p) => p.show(ui, &mut cx),
+                                    Page::Computers(p) => p.show(ui, &mut cx),
                                     Page::Report(p) => p.show(ui, &mut cx),
                                     Page::Player(p) => p.show(ui, &mut cx),
                                 }
@@ -549,6 +563,7 @@ impl eframe::App for App {
         links::finish();
         match ask {
             Some(Ask::LogOut) if !self.logout.busy() => {
+                crate::push::stop();
                 self.logout.start(self.api.post("/logout", None::<&()>));
             }
             Some(Ask::ReloadMe) => self.check_session(),

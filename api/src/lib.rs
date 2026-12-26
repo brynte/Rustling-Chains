@@ -19,6 +19,7 @@ use authenticate::*;
 use broadcast::*;
 use competition_list::*;
 use draft::*;
+use formats::*;
 use forum::*;
 use invitation::*;
 use league::*;
@@ -40,6 +41,7 @@ pub mod authenticate;
 pub mod broadcast;
 pub mod competition_list;
 pub mod draft;
+pub mod formats;
 pub mod forum;
 pub mod invitation;
 pub mod league;
@@ -189,6 +191,20 @@ pub fn routes() -> Vec<Route> {
         calendar_feed,
         get_rules,
         set_rules,
+        get_total,
+        get_sides,
+        choose_side,
+        get_matches,
+        get_guillotine,
+        get_keepers,
+        set_keepers,
+        get_computers,
+        add_computers,
+        remove_computer,
+        set_autopilot,
+        push_key,
+        push_subscribe,
+        push_unsubscribe,
         get_lineup,
         set_lineup,
         get_lineups,

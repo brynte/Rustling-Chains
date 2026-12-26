@@ -1,6 +1,7 @@
 //! A draft against the computer, on the same page and by the same rules as a real
 //! one. It is only in the browser, and nothing of it is saved.
 
+use crate::brain::{self, Candidate};
 use crate::draft_rules::{self as rules, DraftStatus as State};
 use crate::types::{
     Division, Draft, DraftSettings, DraftStatus, Drafted, Lot, Participant, PoolPlayer, Roster, Team, User,
@@ -63,127 +64,16 @@ pub struct Practice {
     pub computers: Option<i32>,
 }
 
-/// Someone with a roster to fill, a division there, and how good a player is for it.
-struct Fit<'a> {
-    value: f32,
-    player: &'a PoolPlayer,
-    roster: usize,
+fn candidates(players: &[PoolPlayer]) -> Vec<Candidate> {
+    let one = |p: &PoolPlayer| Candidate {
+        player: p.pdga_number,
+        division: p.division,
+        plays: p.plays,
+    };
+    players.iter().map(one).collect()
 }
 
 impl Game {
-    /// The players that somebody can get and has room for: the best first. Points
-    /// come from the place in the own division, so ratings are only compared within
-    /// it, and with those who are likely to play. The one that is being bid for is
-    /// among them.
-    fn fits<'a>(&self, user: i32, players: &'a [PoolPlayer]) -> Vec<Fit<'a>> {
-        let mut fits = Vec::new();
-        for (r, roster) in self.rosters.iter().enumerate() {
-            let has = |d: Division| {
-                let own = |p: &&rules::Made| p.user == user && p.roster == r && p.division == d;
-                self.draft.picks.iter().filter(own).count()
-            };
-            let fewest = roster.divisions.iter().map(|d| has(*d)).min().unwrap_or(0);
-            for &d in &roster.divisions {
-                let free = self.draft.free(user, r, d);
-                if free <= 0 {
-                    continue;
-                }
-                // About as many in each division, and in every roster
-                let even = 0.5_f32.powi((has(d) - fewest) as i32) * (1.0 + 0.01 * free as f32);
-                // How many better ones to expect in a competition
-                let mut better = 0.0;
-                for p in players.iter().filter(|p| p.division == d) {
-                    let up = |l: &rules::Lot| l.player == p.pdga_number && l.roster == r;
-                    let plays = p.plays.max(0.01);
-                    if !self.draft.is_taken(p.pdga_number, r) || self.draft.lot.as_ref().is_some_and(up) {
-                        fits.push(Fit {
-                            value: even * plays / (1.0 + better / 6.0),
-                            player: p,
-                            roster: r,
-                        });
-                    }
-                    better += plays;
-                }
-            }
-        }
-        fits.sort_by(|a, b| b.value.total_cmp(&a.value));
-        fits
-    }
-
-    /// What a player is worth to somebody in an auction: a share of all the money
-    /// that is left, as large as the player's share of the value of all who will be
-    /// bought. Everybody sees it a little differently.
-    fn price(&self, user: i32, fits: &[Fit], player: i32, roster: usize) -> i32 {
-        let d = &self.draft;
-        let (mut money, mut empty) = (0, 0);
-        for u in d.order.iter().filter(|u| d.empty(**u) > 0) {
-            money += d.money(*u);
-            empty += d.empty(*u);
-        }
-        let worth = |f: &Fit| f.value.powf(1.5);
-        let all: f32 = fits.iter().take(empty.max(1) as usize).map(worth).sum();
-        let Some(fit) = fits
-            .iter()
-            .find(|f| f.player.pdga_number == player && f.roster == roster)
-        else {
-            return 0;
-        };
-        // More from those who have much left for each empty slot
-        let mean = money as f32 / empty.max(1) as f32;
-        let own = d.money(user) as f32 / d.empty(user).max(1) as f32;
-        let rich = (own / mean.max(0.1)).clamp(0.6, 1.8);
-        let taste = 0.8 + (user.wrapping_mul(31) ^ player.wrapping_mul(17)).rem_euclid(41) as f32 / 100.0;
-        let price = money as f32 * worth(fit) / all.max(0.001) * rich * taste;
-        (price as i32).clamp(1, d.highest_bid(user).max(1))
-    }
-
-    /// Mostly the very best, and otherwise one who is nearly as good.
-    fn choose(&mut self, user: i32, players: &[PoolPlayer], rng: &mut SmallRng) {
-        let fits = self.fits(user, players);
-        let Some(best) = fits.first().map(|f| f.value) else {
-            // Nobody is left. The same happens as when the time is up.
-            let _ = self.draft.time_up(&[], &[]);
-            return;
-        };
-        let near = fits.iter().take(5).filter(|f| f.value >= best * 0.8).count();
-        let mut i = 0;
-        while i + 1 < near && rng.gen_bool(0.45) {
-            i += 1;
-        }
-        let (player, roster) = (fits[i].player, fits[i].roster);
-        let bid = if self.draft.is_auction() {
-            let price = self.price(user, &fits, player.pdga_number, roster);
-            (price / 3).max(1)
-        } else {
-            0
-        };
-        let _ = self
-            .draft
-            .choose(user, player.pdga_number, roster, player.division, bid);
-    }
-
-    /// Somebody bids, if anybody wants to. False when nobody does.
-    fn bid(&mut self, me: i32, players: &[PoolPlayer], rng: &mut SmallRng) -> bool {
-        let Some(lot) = self.draft.lot.clone() else {
-            return false;
-        };
-        let mut eager = Vec::new();
-        for &user in self.draft.order.iter().filter(|u| **u != me) {
-            if self.draft.can_outbid(user) {
-                let price = self.price(user, &self.fits(user, players), lot.player, lot.roster);
-                if price > lot.bid {
-                    eager.push((user, price));
-                }
-            }
-        }
-        if eager.is_empty() {
-            return false;
-        }
-        let (user, price) = eager[rng.gen_range(0..eager.len())];
-        let more = rng.gen_range(1..=((price - lot.bid) / 4).max(1));
-        self.draft.bid(user, lot.player, lot.bid + more).is_ok()
-    }
-
     /// The clock starts again, with what is left or else from the beginning.
     fn restart(&mut self, now: f64, left: Option<i64>, rng: &mut SmallRng) {
         self.deadline = (self.draft.status == State::Running)
@@ -399,9 +289,11 @@ impl Practice {
                 changed = game.time_up(t).is_ok();
             } else if t.now >= game.computer_at {
                 if game.draft.lot.is_some() {
-                    changed = game.bid(t.me, t.players, &mut self.rng);
+                    let mut others = game.draft.order.clone();
+                    others.retain(|u| *u != t.me);
+                    changed = brain::bid(&mut game.draft, &others, &candidates(t.players), &mut self.rng);
                 } else if let Some(user) = game.draft.on_clock().filter(|u| *u != t.me) {
-                    game.choose(user, t.players, &mut self.rng);
+                    brain::choose(&mut game.draft, user, &candidates(t.players), &mut self.rng);
                     changed = true;
                 }
                 // They have thought about it, until something happens

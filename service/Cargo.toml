@@ -39,6 +39,11 @@ const_format = "0.2.32"
 lazy_static = "1.4.0"
 paste = "1.0.15"
 sha2 = "0.10.8"
+# Notifications to phones
+p256 = { version = "0.13", features = ["ecdh", "ecdsa"] }
+hkdf = "0.12"
+aes-gcm = "0.10"
+base64 = "0.22"
 regex = "1.10.4"
 lettre = { version = "0.11", default-features = false, features = ["builder", "hostname", "smtp-transport", "tokio1-rustls-tls"] }
 

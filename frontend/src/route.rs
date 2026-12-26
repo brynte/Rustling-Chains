@@ -23,6 +23,12 @@ pub enum Route {
     Bids(i32),
     Trades(i32),
     Chat(i32),
+    /// With its sub-tournaments.
+    Total(i32),
+    Sides(i32),
+    Matches(i32),
+    Guillotine(i32),
+    Computers(i32),
     /// A draft against the computer.
     Practice(i32),
     Report {
@@ -70,6 +76,11 @@ impl Route {
             ["tournament", t, "bids"] => id(t).map(Self::Bids),
             ["tournament", t, "trades"] => id(t).map(Self::Trades),
             ["tournament", t, "chat"] => id(t).map(Self::Chat),
+            ["tournament", t, "total"] => id(t).map(Self::Total),
+            ["tournament", t, "sides"] => id(t).map(Self::Sides),
+            ["tournament", t, "matches"] => id(t).map(Self::Matches),
+            ["tournament", t, "guillotine"] => id(t).map(Self::Guillotine),
+            ["tournament", t, "computers"] => id(t).map(Self::Computers),
             ["tournament", t, "practice"] => id(t).map(Self::Practice),
             ["tournament", t, "report", c] => {
                 id(t).zip(id(c)).map(|(tournament, competition)| Self::Report {
@@ -111,6 +122,11 @@ impl Route {
             Self::Bids(t) => format!("#/tournament/{t}/bids"),
             Self::Trades(t) => format!("#/tournament/{t}/trades"),
             Self::Chat(t) => format!("#/tournament/{t}/chat"),
+            Self::Total(t) => format!("#/tournament/{t}/total"),
+            Self::Sides(t) => format!("#/tournament/{t}/sides"),
+            Self::Matches(t) => format!("#/tournament/{t}/matches"),
+            Self::Guillotine(t) => format!("#/tournament/{t}/guillotine"),
+            Self::Computers(t) => format!("#/tournament/{t}/computers"),
             Self::Practice(t) => format!("#/tournament/{t}/practice"),
             Self::Report {
                 tournament,
@@ -164,6 +180,11 @@ impl Route {
             | Self::Bids(tournament)
             | Self::Trades(tournament)
             | Self::Chat(tournament)
+            | Self::Total(tournament)
+            | Self::Sides(tournament)
+            | Self::Matches(tournament)
+            | Self::Guillotine(tournament)
+            | Self::Computers(tournament)
             | Self::Report { tournament, .. }
             | Self::Player { tournament, .. }
             | Self::Picks { tournament, .. }
@@ -207,6 +228,11 @@ mod tests {
             Route::Bids(3),
             Route::Trades(3),
             Route::Chat(3),
+            Route::Total(3),
+            Route::Sides(3),
+            Route::Matches(3),
+            Route::Guillotine(3),
+            Route::Computers(3),
             Route::Practice(3),
             Route::Report {
                 tournament: 3,

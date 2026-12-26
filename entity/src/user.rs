@@ -24,6 +24,8 @@ pub struct Model {
     pub calendar_token: Option<String>,
     /// The look that the user has chosen
     pub theme: Option<String>,
+    /// Takes part in a tournament without being anyone
+    pub computer: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

@@ -243,6 +243,7 @@ pub async fn get_user_participants_in_tournament(
         .into_iter()
         .map(|c| c.competition_id)
         .collect();
+    let tips = crate::sides::in_standings(db, tournament_id).await?;
     let mut out_things = Vec::new();
     for participant in participants {
         if let Some(participant) = participant
@@ -263,7 +264,12 @@ pub async fn get_user_participants_in_tournament(
                 .iter()
                 .filter(|score| !over.contains(&score.competition_id))
                 .map(|score| score.score)
-                .sum::<i32>();
+                .sum::<i32>()
+                + tips
+                    .iter()
+                    .filter(|t| t.user_id == participant.id && !over.contains(&t.competition_id))
+                    .map(|t| t.score)
+                    .sum::<i32>();
             let user = dto::UserWithScore {
                 user: dto::User {
                     id: participant.id,
