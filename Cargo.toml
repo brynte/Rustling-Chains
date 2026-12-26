@@ -22,15 +22,11 @@ chrono = "0.4.37"
 
 
 [dependencies.sea-orm]
-version = "0.12.15"
+version = "1.1"
 features = ["sqlx-postgres", "runtime-tokio-rustls", "macros"]
 
 [workspace]
 members = [".", "entity", "service", "api", ]
-
-# rtz pulls in native-tls; build OpenSSL from source for the static Raspberry Pi binary
-[target.'cfg(target_env = "musl")'.dependencies]
-native-tls = { version = "0.2.11", features = ["vendored"] }
 
 [build-dependencies]
 dotenvy = "0.15.7"
@@ -39,10 +35,6 @@ dotenvy = "0.15.7"
 name = "mock"
 
 
-[profile.dev.package.rtz]
-opt-level = 3
-[profile.test.package.rtz]
-opt-level = 3
 
 
 [profile.profiling]

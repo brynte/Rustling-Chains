@@ -366,45 +366,42 @@ impl CompetitionInfo {
     }
 }
 
-mod blocking {
-    use geocoding::{Forward, Openstreetmap, Point};
-    use rtzlib::{CanPerformGeoLookup, NedTimezone};
-
-    fn get_point(loc: &str) -> Option<Point<f32>> {
-        if let Ok(v) = Openstreetmap::new().forward(loc) {
-            if !v.is_empty() {
-                Some(v[0])
-            } else {
-                None
-            }
-        } else {
-            None
-        }
+/// The first place OpenStreetMap finds for `place`, as (longitude, latitude).
+async fn get_point(place: &str) -> Option<(f64, f64)> {
+    #[derive(Deserialize)]
+    struct Place {
+        lon: String,
+        lat: String,
     }
-
-    #[inline(always)]
-    pub(super) fn parse_tz_from_location(location: String, country: String) -> Option<chrono_tz::Tz> {
-        let address = location.clone() + ", " + &country;
-        let point = get_point(&address);
-        let point = match point {
-            None => get_point(&location),
-            Some(p) => Some(p),
-        };
-        if let Some(point) = point {
-            let tz = NedTimezone::lookup(point.0.x, point.0.y);
-            if !tz.is_empty() {
-                Some(tz[0].identifier.as_ref()?.parse().ok()?)
-            } else {
-                None
-            }
-        } else {
-            None
-        }
-    }
+    let places: Vec<Place> = reqwest::Client::new()
+        .get("https://nominatim.openstreetmap.org/search")
+        .query(&[("q", place), ("format", "json"), ("limit", "1")])
+        // Nominatim refuses requests without one
+        .header(reqwest::header::USER_AGENT, "Rust-Geocoding")
+        .send()
+        .await
+        .ok()?
+        .json()
+        .await
+        .ok()?;
+    let first = places.first()?;
+    Some((first.lon.parse().ok()?, first.lat.parse().ok()?))
 }
+
+fn timezone_at(lon: f64, lat: f64) -> Option<chrono_tz::Tz> {
+    lazy_static::lazy_static! {
+        static ref FINDER: tzf_rs::DefaultFinder = tzf_rs::DefaultFinder::new();
+    }
+    FINDER.get_tz_name(lon, lat).parse().ok()
+}
+
 #[cached]
 async fn parse_tz_from_location(location: String, country: String) -> Option<chrono_tz::Tz> {
-    tokio::task::spawn_blocking(move || blocking::parse_tz_from_location(location, country))
+    let point = match get_point(&format!("{location}, {country}")).await {
+        Some(point) => point,
+        None => get_point(&location).await?,
+    };
+    tokio::task::spawn_blocking(move || timezone_at(point.0, point.1))
         .await
         .ok()?
 }
@@ -413,6 +410,23 @@ async fn parse_tz_from_location(location: String, country: String) -> Option<chr
 mod tests {
     use super::*;
     use crate::dto::pdga::player_scoring::PlayerStatus;
+
+    #[test]
+    fn coordinates_give_their_timezone() {
+        for (lon, lat, tz) in [
+            (18.07, 59.33, chrono_tz::Europe::Stockholm),
+            (-97.74, 30.27, chrono_tz::America::Chicago),
+            (24.94, 60.17, chrono_tz::Europe::Helsinki),
+        ] {
+            assert_eq!(timezone_at(lon, lat), Some(tz));
+        }
+    }
+
+    #[tokio::test]
+    async fn places_are_found_on_the_map() {
+        let tz = parse_tz_from_location("Austin".into(), "United States".into()).await;
+        assert_eq!(tz, Some(chrono_tz::America::Chicago));
+    }
 
     #[tokio::test]
     async fn finished_rounds_are_kept_for_an_hour() {

@@ -1,4 +1,4 @@
-# Own workspace: egui needs a current stable Rust, the server a pinned nightly.
+# Own workspace: egui needs a current stable Rust, the server builds for the Pi.
 [workspace]
 
 [package]

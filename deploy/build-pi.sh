@@ -1,7 +1,7 @@
 #!/bin/sh
 # Korskompilera servern för Raspberry Pi (aarch64, statisk musl) och bygg webbappen.
 #   brew install zig && cargo install --locked cargo-zigbuild                    (en gång)
-#   rustup toolchain install nightly-2024-08-15 -t aarch64-unknown-linux-musl    (en gång)
+#   rustup toolchain install stable -t aarch64-unknown-linux-musl                (en gång)
 #   cargo install --locked trunk                                                 (en gång)
 # Resultat: deploy/pi/rustlingchains-pi.tar.gz med bin/ och web/.
 set -eu
