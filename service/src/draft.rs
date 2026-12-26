@@ -2,6 +2,7 @@
 //! The rules are in `draft_rules`; here they are stored and the time is kept.
 
 use crate::admin::{begin, commit, db_error};
+use crate::draft_notes::{self, Note};
 use crate::draft_plan::{self, Plan};
 use crate::draft_rules::{enough, Draft, DraftSettings, DraftStatus, OrderBy, Roster};
 use crate::dto::Division;
@@ -700,6 +701,8 @@ pub struct DraftPage {
     planned: Option<Plan>,
     /// The asking user's own list, best first
     wishes: Vec<i32>,
+    /// What they have written about players, for themselves
+    notes: Vec<Note>,
 }
 
 pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<DraftPage> {
@@ -731,6 +734,7 @@ pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Draft
         rosters,
         planned: draft_plan::show(db, id).await?,
         wishes: wishes(db, id, user).await?,
+        notes: draft_notes::of(db, id, user).await?,
     })
 }
 

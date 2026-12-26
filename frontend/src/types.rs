@@ -897,6 +897,14 @@ pub struct DraftPageData {
     pub rosters: Vec<Roster>,
     pub planned: Option<PlannedDraft>,
     pub wishes: Vec<i32>,
+    pub notes: Vec<DraftNote>,
+}
+
+/// The user's own comment on a player.
+#[derive(Clone, Debug, Deserialize)]
+pub struct DraftNote {
+    pub pdga_number: i32,
+    pub text: String,
 }
 
 /// Someone who can be picked.

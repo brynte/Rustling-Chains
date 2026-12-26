@@ -141,6 +141,27 @@ pub(crate) async fn set_draft_wishes(
     Ok("Saved")
 }
 
+#[derive(Deserialize, JsonSchema)]
+pub struct NoteText {
+    /// Empty to remove the comment
+    text: String,
+}
+
+/// The user's own comment on a player, which nobody else sees
+#[openapi(tag = "Draft")]
+#[post("/fantasy-tournament/<id>/draft/note/<pdga_number>", data = "<note>")]
+pub(crate) async fn set_draft_note(
+    user: UserAuthentication,
+    db: &Db,
+    id: i32,
+    pdga_number: i32,
+    note: Json<NoteText>,
+) -> Done {
+    let me = user.to_user_model()?.id;
+    service::draft_notes::set(db.inner(), id, me, pdga_number, &note.text).await?;
+    Ok("Saved")
+}
+
 /// `action` is pause, resume, undo, hurry or cancel
 #[openapi(tag = "Draft")]
 #[post("/fantasy-tournament/<id>/draft/control/<action>")]

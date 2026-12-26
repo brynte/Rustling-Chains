@@ -116,6 +116,7 @@ pub fn routes() -> Vec<Route> {
         draft_pick,
         draft_bid,
         set_draft_wishes,
+        set_draft_note,
         control_draft,
         my_status,
         my_tournament_status,

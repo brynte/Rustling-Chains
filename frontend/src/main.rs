@@ -15,6 +15,7 @@ mod chat_page;
 mod create_dialog;
 mod details;
 mod division_fields;
+mod draft_notes;
 mod draft_page;
 mod draft_plan;
 /// The server's own, for practice drafts.

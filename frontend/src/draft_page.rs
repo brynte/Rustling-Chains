@@ -4,6 +4,7 @@
 
 use crate::api::{Api, Load, Submit};
 use crate::details::Who;
+use crate::draft_notes::Notes;
 use crate::draft_plan;
 use crate::draft_setup::Setup;
 use crate::links;
@@ -62,6 +63,8 @@ pub struct DraftPage {
     wishes: Vec<i32>,
     save_wishes: Submit,
     wishes_changed: bool,
+    /// Saved in a practice too: what one has written should not be lost.
+    notes: Notes,
     setup: Setup,
     /// Shows the settings though there is a finished draft.
     again: bool,
@@ -103,6 +106,7 @@ impl DraftPage {
             wishes: Vec::new(),
             save_wishes: Submit::default(),
             wishes_changed: false,
+            notes: Notes::default(),
             setup: Setup::default(),
             again: false,
             tab: Tab::Players,
@@ -192,6 +196,9 @@ impl DraftPage {
         self.players.poll(cx.api);
         if self.page.poll(cx.api) {
             self.arrived = now;
+            if let Some(page) = self.page.ok() {
+                self.notes.arrived(&page.notes);
+            }
             // Not while a change of the list is on its way
             if let Some(page) = self
                 .page
@@ -210,6 +217,7 @@ impl DraftPage {
             self.reload(cx.api, now);
         }
         self.save_wishes.poll(cx.api);
+        self.notes.poll(cx.api);
         if let Some(practice) = &mut self.practice {
             // The real list stays as it is
             self.wishes_changed = false;
@@ -782,11 +790,18 @@ impl DraftPage {
                 },
             );
         }
+        let mut notes = std::mem::take(&mut self.notes);
+        let path = self.path("/note");
         for p in &hits {
             let wished = self.wishes.contains(&p.pdga_number);
             let taken = d.and_then(|d| d.taken_by(p.pdga_number, cx.me));
             let who = self.who(cx, p, "pool");
-            player_row(ui, who, p, gone(p), taken, |ui| {
+            let note = |ui: &mut Ui| {
+                if wished {
+                    notes.show(ui, cx.api, &path, p.pdga_number);
+                }
+            };
+            player_row(ui, who, p, gone(p), taken, note, |ui| {
                 if self.may_choose(cx, d, p.pdga_number, p.division) {
                     let text = if d.is_some_and(Draft::is_auction) {
                         "Put up"
@@ -818,6 +833,7 @@ impl DraftPage {
                 }
             });
         }
+        self.notes = notes;
         if free > LISTED {
             widgets::muted(
                 ui,
@@ -831,7 +847,7 @@ impl DraftPage {
             ui,
             if self.practice.is_some() {
                 "If you run out of time, the first one who is free is picked. This is a copy of your own \
-                 list: changes here are not saved."
+                 list: changes here are not saved, but comments are."
             } else {
                 "Only you see this list. If you run out of time, the first one who is free is picked."
             },
@@ -846,6 +862,8 @@ impl DraftPage {
         let divisions = self.divisions();
         let (mut swap, mut remove) = (None, None);
         let count = self.wishes.len();
+        let mut notes = std::mem::take(&mut self.notes);
+        let path = self.path("/note");
         for (i, number) in self.wishes.clone().into_iter().enumerate() {
             let known = self.players.ok().and_then(|all| {
                 // Whoever plays in several divisions is there once for each
@@ -857,7 +875,8 @@ impl DraftPage {
             let gone = d.is_some_and(|d| d.is_gone(number, p.division));
             let taken = d.and_then(|d| d.taken_by(number, cx.me));
             let who = self.who(cx, &p, "wish");
-            player_row(ui, who, &p, gone, taken, |ui| {
+            let note = |ui: &mut Ui| notes.show(ui, cx.api, &path, number);
+            player_row(ui, who, &p, gone, taken, note, |ui| {
                 if ui.button("✖").on_hover_text("Remove").clicked() {
                     remove = Some(i);
                 }
@@ -881,6 +900,7 @@ impl DraftPage {
                 }
             });
         }
+        self.notes = notes;
         if let Some((a, b)) = swap {
             self.wishes.swap(a, b);
             self.wishes_changed = true;
@@ -1122,13 +1142,15 @@ fn picks(ui: &mut Ui, cx: &Cx, d: &Draft, tournament: i32) {
     pick_order::show(ui, teams, rows);
 }
 
-/// `gone` when nobody can get the player any more; `taken` tells who has.
+/// `gone` when nobody can get the player any more; `taken` tells who has. `below`
+/// draws what is under the name, in the same card.
 fn player_row(
     ui: &mut Ui,
     who: Who,
     p: &PoolPlayer,
     gone: bool,
     taken: Option<String>,
+    below: impl FnOnce(&mut Ui),
     buttons: impl FnOnce(&mut Ui),
 ) {
     egui::Frame::new()
@@ -1164,6 +1186,7 @@ fn player_row(
                     });
                 });
             });
+            ui.push_id(("below", p.pdga_number, p.division), below);
             who.show(ui, line.response.rect, right);
         });
 }
