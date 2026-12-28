@@ -25,6 +25,8 @@ pub enum Route {
     Chat(i32),
     /// With its sub-tournaments.
     Total(i32),
+    /// How the points have grown.
+    Charts(i32),
     Sides(i32),
     Matches(i32),
     Guillotine(i32),
@@ -77,6 +79,7 @@ impl Route {
             ["tournament", t, "trades"] => id(t).map(Self::Trades),
             ["tournament", t, "chat"] => id(t).map(Self::Chat),
             ["tournament", t, "total"] => id(t).map(Self::Total),
+            ["tournament", t, "charts"] => id(t).map(Self::Charts),
             ["tournament", t, "sides"] => id(t).map(Self::Sides),
             ["tournament", t, "matches"] => id(t).map(Self::Matches),
             ["tournament", t, "guillotine"] => id(t).map(Self::Guillotine),
@@ -123,6 +126,7 @@ impl Route {
             Self::Trades(t) => format!("#/tournament/{t}/trades"),
             Self::Chat(t) => format!("#/tournament/{t}/chat"),
             Self::Total(t) => format!("#/tournament/{t}/total"),
+            Self::Charts(t) => format!("#/tournament/{t}/charts"),
             Self::Sides(t) => format!("#/tournament/{t}/sides"),
             Self::Matches(t) => format!("#/tournament/{t}/matches"),
             Self::Guillotine(t) => format!("#/tournament/{t}/guillotine"),
@@ -181,6 +185,7 @@ impl Route {
             | Self::Trades(tournament)
             | Self::Chat(tournament)
             | Self::Total(tournament)
+            | Self::Charts(tournament)
             | Self::Sides(tournament)
             | Self::Matches(tournament)
             | Self::Guillotine(tournament)
@@ -229,6 +234,7 @@ mod tests {
             Route::Trades(3),
             Route::Chat(3),
             Route::Total(3),
+            Route::Charts(3),
             Route::Sides(3),
             Route::Matches(3),
             Route::Guillotine(3),

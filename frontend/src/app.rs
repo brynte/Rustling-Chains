@@ -7,6 +7,7 @@ use crate::api::{segment, Api, Load, Submit};
 use crate::background::Background;
 use crate::bids_page::BidsPage;
 use crate::broadcast::Popup;
+use crate::charts_page::ChartsPage;
 use crate::chat_page::ChatPage;
 use crate::computers_page::ComputersPage;
 use crate::details::Details;
@@ -57,6 +58,7 @@ enum Page {
     Trades(TradesPage),
     Chat(ChatPage),
     Format(FormatPage),
+    Charts(ChartsPage),
     Sides(SidesPage),
     Computers(ComputersPage),
     Report(ReportPage),
@@ -480,6 +482,7 @@ impl eframe::App for App {
             Route::Trades(id) => Page::Trades(TradesPage::new(&cx, id)),
             Route::Chat(id) => Page::Chat(ChatPage::new(&cx, id)),
             Route::Total(id) => Page::Format(FormatPage::total(&cx, id)),
+            Route::Charts(id) => Page::Charts(ChartsPage::new(&cx, id)),
             Route::Matches(id) => Page::Format(FormatPage::matches(&cx, id)),
             Route::Guillotine(id) => Page::Format(FormatPage::guillotine(&cx, id)),
             Route::Sides(id) => Page::Sides(SidesPage::new(&cx, id)),
@@ -540,6 +543,7 @@ impl eframe::App for App {
                                     Page::Trades(p) => p.show(ui, &mut cx),
                                     Page::Chat(p) => p.show(ui, &mut cx),
                                     Page::Format(p) => p.show(ui, &mut cx),
+                                    Page::Charts(p) => p.show(ui, &mut cx),
                                     Page::Sides(p) => p.show(ui, &mut cx),
                                     Page::Computers(p) => p.show(ui, &mut cx),
                                     Page::Report(p) => p.show(ui, &mut cx),

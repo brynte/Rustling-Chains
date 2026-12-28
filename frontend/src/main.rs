@@ -16,6 +16,8 @@ mod bids_page;
 #[path = "../../service/src/brain.rs"]
 mod brain;
 mod calendar;
+mod chart;
+mod charts_page;
 mod chat_page;
 mod computers_page;
 mod countries;

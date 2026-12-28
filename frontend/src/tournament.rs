@@ -243,6 +243,7 @@ impl TournamentPage {
             if self.parts.ok().is_some_and(|p| !p.subs.is_empty()) {
                 to(ui, "Total standings", Route::Total(id));
             }
+            to(ui, "Charts", Route::Charts(id));
             if rules.is_some_and(|r| r.matches.is_some()) {
                 to(ui, "Head to head", Route::Matches(id));
             }

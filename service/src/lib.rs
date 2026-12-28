@@ -38,6 +38,7 @@ pub mod player_places;
 pub mod pool;
 pub mod portraits;
 pub mod profile;
+pub mod progress;
 pub mod push;
 pub mod query;
 pub mod rankings;

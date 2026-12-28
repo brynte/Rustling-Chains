@@ -192,6 +192,7 @@ pub fn routes() -> Vec<Route> {
         get_rules,
         set_rules,
         get_total,
+        get_progress,
         get_sides,
         choose_side,
         get_matches,

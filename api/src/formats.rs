@@ -13,6 +13,7 @@ use service::computer::{self, Computers, Period};
 use service::guillotine::{self, Guillotine};
 use service::keepers::{self, Keepers};
 use service::matches::{self, Matches};
+use service::progress::{self, Progress};
 use service::push::{self, Subscription};
 use service::sides::{self, Choice, Game, Sides};
 use service::total::{self, Total};
@@ -31,6 +32,18 @@ pub(crate) async fn get_total(
 ) -> Answer<Total> {
     user.to_user_model()?;
     Ok(Json(total::show(db.inner(), fantasy_tournament_id).await?))
+}
+
+/// Every participant's points from every disc golfer this season
+#[openapi(tag = "Formats")]
+#[get("/fantasy-tournament/<fantasy_tournament_id>/progress")]
+pub(crate) async fn get_progress(
+    user: UserAuthentication,
+    db: &Db,
+    fantasy_tournament_id: i32,
+) -> Answer<Progress> {
+    user.to_user_model()?;
+    Ok(Json(progress::show(db.inner(), fantasy_tournament_id).await?))
 }
 
 #[openapi(tag = "Formats")]
