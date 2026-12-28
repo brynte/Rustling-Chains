@@ -8,6 +8,7 @@ use crate::error::GenericError;
 use crate::exchange_windows::see_which_users_can_exchange;
 use crate::get_competitions_in_fantasy_tournament;
 use crate::mail::{env, Mailer};
+use crate::pause;
 use crate::status::{full_name, members, missing, next_of, not_playing, Missing, NextCompetition};
 use chrono::{DateTime, Duration, FixedOffset, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
@@ -21,7 +22,7 @@ use sea_orm::{
     PaginatorTrait, QueryFilter, QueryOrder, QuerySelect,
 };
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 type Result<T> = std::result::Result<T, GenericError>;
 
@@ -319,6 +320,17 @@ pub(crate) async fn tell(
     Ok(())
 }
 
+/// As it is told to someone who may have paused the results.
+pub(crate) fn without_result(
+    mut n: notification::Model,
+    hidden: &HashSet<(i32, i32)>,
+) -> notification::Model {
+    if pause::told_by(&n.key).is_some_and(|c| hidden.contains(&(n.user_id, c))) {
+        (n.title, n.body) = pause::masked();
+    }
+    n
+}
+
 /// Everything new for a user goes in one mail.
 async fn send_mails(db: &DatabaseConnection) -> std::result::Result<(), String> {
     let waiting = notification::Entity::find()
@@ -335,7 +347,11 @@ async fn send_mails(db: &DatabaseConnection) -> std::result::Result<(), String> 
         return Ok(());
     };
     let mut per_user: BTreeMap<i32, Vec<notification::Model>> = BTreeMap::new();
+    let hidden = pause::hidden_from(db, waiting.iter().map(|n| n.user_id).collect())
+        .await
+        .map_err(|e| format!("{e:?}"))?;
     for n in waiting {
+        let n = without_result(n, &hidden);
         per_user.entry(n.user_id).or_default().push(n);
     }
     let mut problem = Ok(());
@@ -393,6 +409,8 @@ pub struct Notification {
     body: String,
     created_at: DateTime<FixedOffset>,
     read: bool,
+    /// Tells how a competition went
+    result: bool,
 }
 
 #[derive(Serialize, JsonSchema)]
@@ -414,6 +432,7 @@ pub async fn inbox(db: &DatabaseConnection, user_id: i32) -> Result<Inbox> {
         .count(db)
         .await
         .map_err(db_error)?;
+    let hidden = pause::hidden_from(db, vec![user_id]).await?;
     let items = mine
         .order_by_desc(notification::Column::Id)
         .limit(SHOWN)
@@ -421,7 +440,9 @@ pub async fn inbox(db: &DatabaseConnection, user_id: i32) -> Result<Inbox> {
         .await
         .map_err(db_error)?
         .into_iter()
+        .map(|n| without_result(n, &hidden))
         .map(|n| Notification {
+            result: pause::told_by(&n.key).is_some(),
             id: n.id,
             page: page_of(&n.key, n.user_id),
             tournament_id: n.fantasy_tournament_id,

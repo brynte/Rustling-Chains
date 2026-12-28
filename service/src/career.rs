@@ -6,6 +6,7 @@ use crate::calendar::client;
 use crate::dgpt::{self, Standing};
 use crate::divisions::{of_tournaments, Division};
 use crate::error::GenericError;
+use crate::pause;
 use crate::rankings::{self, Ranking};
 use chrono::{Datelike, NaiveDate, Utc};
 use entity::{career, player};
@@ -169,6 +170,9 @@ fn sum<'a>(year: Option<i32>, events: impl Iterator<Item = &'a Event>) -> Summar
 fn career(row: &career::Model, this_year: i32, standings: Vec<Standing>, divisions: Vec<Division>) -> Career {
     let mut events: Vec<Event> = serde_json::from_str(&row.events).unwrap_or_default();
     events.retain(|e| divisions.is_empty() || divisions.iter().any(|d| d.to_string() == e.division));
+    if let Some(until) = pause::until() {
+        events.retain(|e| e.date <= until);
+    }
     events.sort_by_key(|e| std::cmp::Reverse(e.date));
     let years = (0..YEARS).map(|n| Some(this_year - n));
     Career {
@@ -200,11 +204,18 @@ pub async fn of(db: &impl ConnectionTrait, player: i32, tournament: Option<i32>)
         None => Vec::new(),
     };
     let row = up_to_date(db, player).await?;
-    let standings = dgpt::of(db, player, row.page.as_deref()).await?;
+    let mut standings = dgpt::of(db, player, row.page.as_deref()).await?;
+    let dgpt = dgpt::page(player, &standings);
+    let mut rankings = rankings::of(db, row.page.as_deref()).await?;
+    if pause::until().is_some() {
+        // They are only known as they are now
+        standings.clear();
+        rankings.clear();
+    }
     Ok(Career {
-        dgpt: dgpt::page(player, &standings),
+        dgpt,
         instagram: instagram(player),
-        rankings: rankings::of(db, row.page.as_deref()).await?,
+        rankings,
         ..career(&row, Utc::now().year(), standings, divisions)
     })
 }

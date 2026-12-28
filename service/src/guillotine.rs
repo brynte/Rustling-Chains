@@ -36,6 +36,7 @@ pub struct Guillotine {
 pub(crate) async fn out(db: &impl ConnectionTrait, id: i32) -> Result<Vec<elimination::Model>> {
     elimination::Entity::find()
         .filter(elimination::Column::FantasyTournamentId.eq(id))
+        .filter(crate::pause::shown(elimination::Column::CompetitionId))
         .order_by_desc(elimination::Column::At)
         .all(db)
         .await

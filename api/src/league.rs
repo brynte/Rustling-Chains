@@ -13,6 +13,7 @@ use serde::Deserialize;
 use service::bids::{self, Bids, NewBid};
 use service::career::{self, Career};
 use service::chat::{self, Board, Chat};
+use service::pause;
 use service::profile::{self, Profile};
 use service::registration::{self, Registered};
 use service::report::{self, Report};
@@ -36,8 +37,15 @@ pub(crate) async fn get_season(
     db: &Db,
     fantasy_tournament_id: i32,
 ) -> Answer<Season> {
-    user.to_user_model()?;
-    Ok(Json(season::show(db.inner(), fantasy_tournament_id).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            season::show(db.inner(), fantasy_tournament_id),
+        )
+        .await?,
+    ))
 }
 
 #[openapi(tag = "League")]
@@ -74,8 +82,15 @@ pub(crate) async fn get_history(
     db: &Db,
     fantasy_tournament_id: i32,
 ) -> Answer<History> {
-    user.to_user_model()?;
-    Ok(Json(season::history(db.inner(), fantasy_tournament_id).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            season::history(db.inner(), fantasy_tournament_id),
+        )
+        .await?,
+    ))
 }
 
 #[openapi(tag = "League")]
@@ -86,9 +101,14 @@ pub(crate) async fn get_report(
     fantasy_tournament_id: i32,
     competition_id: i32,
 ) -> Answer<Report> {
-    user.to_user_model()?;
+    let me = user.to_user_model()?;
     Ok(Json(
-        report::show(db.inner(), fantasy_tournament_id, competition_id).await?,
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            report::show(db.inner(), fantasy_tournament_id, competition_id),
+        )
+        .await?,
     ))
 }
 
@@ -261,9 +281,14 @@ pub(crate) async fn get_profile(
     fantasy_tournament_id: i32,
     pdga_number: i32,
 ) -> Answer<Profile> {
-    user.to_user_model()?;
+    let me = user.to_user_model()?;
     Ok(Json(
-        profile::show(db.inner(), fantasy_tournament_id, pdga_number).await?,
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            profile::show(db.inner(), fantasy_tournament_id, pdga_number),
+        )
+        .await?,
     ))
 }
 
@@ -277,8 +302,15 @@ pub(crate) async fn get_career(
     pdga_number: i32,
     tournament: Option<i32>,
 ) -> Answer<Career> {
-    user.to_user_model()?;
-    Ok(Json(career::of(db.inner(), pdga_number, tournament).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            career::of(db.inner(), pdga_number, tournament),
+        )
+        .await?,
+    ))
 }
 
 /// The secret address of the user's calendar

@@ -18,6 +18,8 @@ pub struct ScoresPage {
     scores: Load<Vec<UserScores>>,
     competitions: Load<Vec<Competition>>,
     lineups: Load<Vec<Played>>,
+    /// The points tell how far it has got.
+    open: bool,
 }
 
 impl ScoresPage {
@@ -30,6 +32,7 @@ impl ScoresPage {
             scores: Load::new(cx.api.get(&format!("{base}/competition/{competition}/scores"))),
             competitions: Load::new(cx.api.get(&format!("{base}/competitions?past=true"))),
             lineups: Load::new(cx.api.get(&format!("{base}/competition/{competition}/lineups"))),
+            open: !cx.user.results_from_start,
         }
     }
 
@@ -61,6 +64,21 @@ impl ScoresPage {
             None => {
                 ui.heading(format!("Competition {}", self.competition));
             }
+        }
+        if widgets::row(ui, "Hole by hole", "The results of every player", None).clicked() {
+            *cx.go = Some(Route::Board {
+                tournament: self.tournament,
+                competition: self.competition,
+            });
+        }
+        if known.is_some_and(|c| c.is_hidden(cx.user.results_until)) {
+            ui.label("You have paused the results before the week of this competition.");
+            return;
+        }
+        if !self.open {
+            widgets::muted(ui, "The points tell how the competition has gone.");
+            self.open = ui.button("Show the points").clicked();
+            return;
         }
         let live = self.live.on(self.competition);
         if let Some(live) = live {

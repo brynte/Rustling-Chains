@@ -258,6 +258,9 @@ pub async fn get_user_participants_in_tournament(
                     user_competition_score_in_fantasy_tournament::Column::FantasyTournamentId
                         .eq(tournament_id),
                 )
+                .filter(crate::pause::shown(
+                    user_competition_score_in_fantasy_tournament::Column::CompetitionId,
+                ))
                 .all(db)
                 .await
                 .map_err(|_| GenericError::UnknownError("Unable to recieve user scores from database"))?

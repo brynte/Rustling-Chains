@@ -189,7 +189,7 @@ macro_rules! colours {
         })*
     };
 }
-colours!(accent on_accent muted card line error up good warn info bad);
+colours!(text accent on_accent muted card line error up good warn info bad);
 
 /// The one that this browser used last, until it is known who is logged in.
 pub fn start(ctx: &egui::Context) {

@@ -26,6 +26,10 @@ pub struct Model {
     pub theme: Option<String>,
     /// Takes part in a tournament without being anyone
     pub computer: bool,
+    /// The last day whose results are shown, or none for all
+    pub results_until: Option<Date>,
+    /// Whether results open before the first hole and not live
+    pub results_from_start: bool,
 }
 
 #[derive(Copy, Clone, Debug, EnumIter, DeriveRelation)]

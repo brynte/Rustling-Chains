@@ -75,6 +75,7 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32, pdga_number: i3
     let mut rounds: BTreeMap<i32, Vec<player_round_score::Model>> = BTreeMap::new();
     for r in player_round_score::Entity::find()
         .filter(player_round_score::Column::PdgaNumber.eq(pdga_number))
+        .filter(crate::pause::shown(player_round_score::Column::CompetitionId))
         .all(db)
         .await
         .map_err(db_error)?

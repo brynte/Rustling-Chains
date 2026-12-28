@@ -11,6 +11,11 @@ use service::dto::Division;
 use service::dto::UserDataCombination;
 use service::{dto, make_dto_user_attribute, SimpleFantasyTournament};
 use std::collections::HashMap;
+/// The last day whose results the user wants to see, if there is one.
+fn results_until(user: &authenticate::UserAuthentication) -> Option<service::sea_orm::prelude::Date> {
+    user.to_user_model().ok().and_then(|u| u.results_until)
+}
+
 #[openapi(tag = "Fantasy Tournament")]
 #[get("/my-tournaments")]
 pub(crate) async fn see_tournaments(
@@ -51,9 +56,11 @@ make_dto_user_attribute!(Score, i32);
 #[get("/fantasy-tournament/<id>/users")]
 pub(crate) async fn see_participants(
     db: &State<DatabaseConnection>,
+    user: authenticate::UserAuthentication,
     id: i32,
 ) -> Result<Json<Vec<UserDataCombination<AttributeScore>>>, GenericError> {
-    match service::get_user_participants_in_tournament(db.inner(), id).await {
+    let all = service::get_user_participants_in_tournament(db.inner(), id);
+    match service::pause::scope(db.inner(), results_until(&user), all).await {
         Ok(participants) => Ok(Json(
             participants
                 .into_iter()
@@ -193,10 +200,12 @@ pub(crate) async fn get_competitions(
 #[get("/fantasy-tournament/<tournament_id>/competition/<competition_id>/scores")]
 pub(crate) async fn get_competition_scores(
     db: &State<DatabaseConnection>,
+    user: authenticate::UserAuthentication,
     tournament_id: i32,
     competition_id: i32,
 ) -> Result<Json<Vec<UserDataCombination<service::dto::AttributeCompetitionScores>>>, GenericError> {
-    dto::user_competition_scores(db.inner(), tournament_id, competition_id)
+    let scores = dto::user_competition_scores(db.inner(), tournament_id, competition_id);
+    service::pause::scope(db.inner(), results_until(&user), scores)
         .await
         .map(Json)
 }

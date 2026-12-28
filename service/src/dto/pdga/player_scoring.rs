@@ -2,6 +2,7 @@ use crate::dto::Division;
 use entity::player_round_score;
 use entity::player_round_score::ActiveModel;
 
+use crate::board::Card;
 use crate::dto::pdga::ApiPlayer;
 use crate::error::GenericError;
 use itertools::Itertools;
@@ -204,6 +205,8 @@ struct RoundFromApi {
     scores: Vec<ApiPlayer>,
     #[serde(skip)]
     div: Division,
+    #[serde(skip)]
+    card: Option<Card>,
 }
 
 fn fix_length(length: Option<u32>, unit: Option<Unit>) -> Option<u32> {
@@ -223,6 +226,8 @@ pub struct RoundInformation {
     pub competition_id: usize,
     pub divs: Vec<Division>,
     pub label: RoundLabelInfo,
+    /// Hole by hole, one for each division
+    pub(crate) cards: Vec<Card>,
     phantom: bool,
 }
 fn count_ties(player_score: &ApiPlayer, scores: &[ApiPlayer]) -> Tied {
@@ -269,6 +274,7 @@ impl RoundInformation {
                 .next()
                 .unwrap()
                 .to_owned();
+            let cards = divs.iter_mut().filter_map(|d| d.card.take()).collect();
             let divisions = divs.iter().map(|d| d.div.to_owned()).collect();
 
             let player_scores: Vec<PlayerScore> = divs
@@ -290,6 +296,7 @@ impl RoundInformation {
                 round_label.get_round_number_from_label(all_round_labels),
                 divisions,
                 round_label.to_owned(),
+                cards,
             ))
         } else {
             Err(GenericError::NotFound(
@@ -311,6 +318,7 @@ impl RoundInformation {
             label: round_label_info.to_owned(),
             competition_id,
             divs: vec![],
+            cards: vec![],
             phantom: true,
         }
     }
@@ -322,7 +330,12 @@ impl RoundInformation {
         round_number: usize,
         divs: Vec<Division>,
         label: RoundLabelInfo,
+        mut cards: Vec<Card>,
     ) -> Self {
+        for c in &mut cards {
+            c.round = round_number;
+            c.label = label.name();
+        }
         let holes = layout
             .holes
             .iter()
@@ -355,6 +368,7 @@ impl RoundInformation {
             round_number,
             competition_id,
             divs,
+            cards,
             phantom: false,
             label,
         }
@@ -370,16 +384,20 @@ impl RoundInformation {
         //dbg!(&url);
         //tokio::time::sleep(std::time::Duration::from_millis(250)).await;
 
-        let mut resp: ApiRes = reqwest::get(url)
+        let unreadable = |e: &dyn std::fmt::Display| {
+            warn!("Unable to parse PDGA round response: {e}");
+            GenericError::UnknownError("Internal error while converting PDGA round to internal format")
+        };
+        let answer: serde_json::Value = reqwest::get(url)
             .await
             .map_err(|_| GenericError::UnknownError("Internal error while fetching round from PDGA"))?
             .json()
             .await
-            .map_err(|e| {
-                warn!("Unable to parse PDGA round response: {}", e);
-                GenericError::UnknownError("Internal error while converting PDGA round to internal format")
-            })?;
+            .map_err(|e| unreadable(&e))?;
+        let card = Card::read(&answer["data"], div);
+        let mut resp: ApiRes = serde_json::from_value(answer).map_err(|e| unreadable(&e))?;
         resp.data.div = div;
+        resp.data.card = Some(card);
         Ok(resp.data)
     }
 

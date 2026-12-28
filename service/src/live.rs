@@ -141,6 +141,7 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Live,
     let on = competition::Entity::find()
         .filter(competition::Column::Id.is_in(ids))
         .filter(competition::Column::Status.eq(CompetitionStatus::Running))
+        .filter(crate::pause::shown(competition::Column::Id))
         .order_by_asc(competition::Column::StartDate)
         .all(db)
         .await

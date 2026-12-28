@@ -77,6 +77,9 @@ pub struct AccountPage {
     calendar: Option<Load<String>>,
     new_calendar: Submit,
     save_theme: Submit,
+    save_results: Submit,
+    /// What is being saved.
+    from_start: bool,
 }
 
 impl AccountPage {
@@ -88,6 +91,7 @@ impl AccountPage {
         }
 
         self.appearance(ui, cx);
+        self.results(ui, cx);
         crate::push::section(ui);
         self.mail_settings(ui, cx);
         self.calendar(ui, cx);
@@ -148,6 +152,39 @@ impl AccountPage {
         if let Some(e) = &self.save_theme.error {
             widgets::error(ui, e);
         }
+    }
+
+    /// How the results of a competition open.
+    fn results(&mut self, ui: &mut Ui, cx: &mut Cx) {
+        widgets::section(ui, "Results");
+        if self.save_results.poll(cx.api) {
+            *cx.ask = Some(Ask::ResultsFromStart(self.from_start));
+            cx.toasts.add(ui.ctx(), "Saved");
+        }
+        let now = cx.user.results_from_start;
+        let mut chosen = now;
+        ui.add_enabled_ui(!self.save_results.busy(), |ui| {
+            ui.radio_value(&mut chosen, false, "Live: show results as they come");
+            ui.radio_value(
+                &mut chosen,
+                true,
+                "From the start: open after 0 holes, and I step forward",
+            );
+        });
+        if chosen != now {
+            self.from_start = chosen;
+            self.save_results.start(
+                cx.api
+                    .post("/me/results/from-start", Some(&json!({"from_start": chosen}))),
+            );
+        }
+        if let Some(e) = &self.save_results.error {
+            widgets::error(ui, e);
+        }
+        widgets::muted(
+            ui,
+            "This is how a competition opens. You can pause the results of whole weeks on the start page.",
+        );
     }
 
     fn calendar(&mut self, ui: &mut Ui, cx: &mut Cx) {

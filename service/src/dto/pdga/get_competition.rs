@@ -73,6 +73,15 @@ impl From<&ApiRoundLabelInfo> for RoundLabelInfo {
 }
 
 impl RoundLabelInfo {
+    pub(crate) fn name(&self) -> String {
+        match self.label {
+            RoundLabel::Round(n) => format!("Round {n}"),
+            RoundLabel::Final => "Final".to_owned(),
+            RoundLabel::Playoff => "Playoff".to_owned(),
+            RoundLabel::Other => format!("Round {}", self.round_number),
+        }
+    }
+
     pub fn get_round_number_from_label(&self, all_round_labels: &[RoundLabelInfo]) -> usize {
         let total_rounds = all_round_labels.len();
         match self.label {

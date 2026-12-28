@@ -13,6 +13,7 @@ use service::computer::{self, Computers, Period};
 use service::guillotine::{self, Guillotine};
 use service::keepers::{self, Keepers};
 use service::matches::{self, Matches};
+use service::pause;
 use service::progress::{self, Progress};
 use service::push::{self, Subscription};
 use service::sides::{self, Choice, Game, Sides};
@@ -30,8 +31,15 @@ pub(crate) async fn get_total(
     db: &Db,
     fantasy_tournament_id: i32,
 ) -> Answer<Total> {
-    user.to_user_model()?;
-    Ok(Json(total::show(db.inner(), fantasy_tournament_id).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            total::show(db.inner(), fantasy_tournament_id),
+        )
+        .await?,
+    ))
 }
 
 /// Every participant's points from every disc golfer this season
@@ -42,8 +50,15 @@ pub(crate) async fn get_progress(
     db: &Db,
     fantasy_tournament_id: i32,
 ) -> Answer<Progress> {
-    user.to_user_model()?;
-    Ok(Json(progress::show(db.inner(), fantasy_tournament_id).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            progress::show(db.inner(), fantasy_tournament_id),
+        )
+        .await?,
+    ))
 }
 
 #[openapi(tag = "Formats")]
@@ -53,8 +68,15 @@ pub(crate) async fn get_sides(
     db: &Db,
     fantasy_tournament_id: i32,
 ) -> Answer<Sides> {
-    let me = user.to_user_model()?.id;
-    Ok(Json(sides::show(db.inner(), fantasy_tournament_id, me).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            sides::show(db.inner(), fantasy_tournament_id, me.id),
+        )
+        .await?,
+    ))
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -97,8 +119,15 @@ pub(crate) async fn get_matches(
     db: &Db,
     fantasy_tournament_id: i32,
 ) -> Answer<Matches> {
-    user.to_user_model()?;
-    Ok(Json(matches::show(db.inner(), fantasy_tournament_id).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            matches::show(db.inner(), fantasy_tournament_id),
+        )
+        .await?,
+    ))
 }
 
 #[openapi(tag = "Formats")]
@@ -108,8 +137,15 @@ pub(crate) async fn get_guillotine(
     db: &Db,
     fantasy_tournament_id: i32,
 ) -> Answer<Guillotine> {
-    user.to_user_model()?;
-    Ok(Json(guillotine::show(db.inner(), fantasy_tournament_id).await?))
+    let me = user.to_user_model()?;
+    Ok(Json(
+        pause::scope(
+            db.inner(),
+            me.results_until,
+            guillotine::show(db.inner(), fantasy_tournament_id),
+        )
+        .await?,
+    ))
 }
 
 /// The user's own, for the next season

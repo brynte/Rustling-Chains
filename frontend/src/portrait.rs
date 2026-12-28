@@ -13,7 +13,8 @@ pub fn portrait(ui: &mut Ui, api: &Api, pdga_number: i32, size: f32) {
     }
 }
 
-fn paint(ui: &Ui, api: &Api, pdga_number: i32, rect: egui::Rect) {
+/// Draws the picture, or a head and shoulders, in a square.
+pub fn paint(ui: &Ui, api: &Api, pdga_number: i32, rect: egui::Rect) {
     let radius = rect.width() / 2.0;
     let image = egui::Image::new(api.url(&format!("/player/{pdga_number}/image")))
         .corner_radius(radius as u8)

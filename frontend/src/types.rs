@@ -198,6 +198,10 @@ pub struct Me {
     pub email: Option<String>,
     /// The look that was chosen.
     pub theme: Option<String>,
+    /// The last day whose results are shown; none for all.
+    pub results_until: Option<NaiveDate>,
+    /// Results open before the first hole, and not live.
+    pub results_from_start: bool,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -481,6 +485,11 @@ pub struct Competition {
 impl Competition {
     pub fn dates(&self) -> String {
         days(self.start_date, self.end_date)
+    }
+
+    /// The user has paused the results before its week.
+    pub fn is_hidden(&self, until: Option<NaiveDate>) -> bool {
+        until.is_some_and(|u| self.end_date.unwrap_or(self.start_date).max(self.start_date) > u)
     }
 
     /// Its page at PDGA, which a placeholder does not have.
@@ -1027,6 +1036,8 @@ pub struct Notification {
     pub body: String,
     pub created_at: DateTime<FixedOffset>,
     pub read: bool,
+    /// Tells how a competition went.
+    pub result: bool,
 }
 
 #[derive(Debug, Deserialize)]

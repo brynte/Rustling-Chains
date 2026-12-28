@@ -75,7 +75,7 @@ pub async fn show(db: &impl ConnectionTrait, id: i32) -> Result<Progress> {
             .map_err(db_error)?;
         let mut here = BTreeSet::new();
         for c in begun.into_iter().filter_map(|(_, c)| c) {
-            if c.status == CompetitionStatus::NotStarted {
+            if c.status == CompetitionStatus::NotStarted || crate::pause::is_hidden(c.id) {
                 continue;
             }
             here.insert(c.id);

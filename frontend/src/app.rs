@@ -6,6 +6,7 @@ use crate::admin_tournament::AdminTournamentPage;
 use crate::api::{segment, Api, Load, Submit};
 use crate::background::Background;
 use crate::bids_page::BidsPage;
+use crate::board_page::BoardPage;
 use crate::broadcast::Popup;
 use crate::charts_page::ChartsPage;
 use crate::chat_page::ChatPage;
@@ -52,6 +53,7 @@ enum Page {
     Points(PointsPage),
     Draft(DraftPage),
     Scores(ScoresPage),
+    Board(BoardPage),
     Rules(RulesPage),
     Season(SeasonPage),
     Bids(BidsPage),
@@ -155,7 +157,16 @@ impl App {
                 // Not those that were there when the page was opened.
                 if let (Some(before), Some(n)) = (self.announced, latest) {
                     if id > before && !n.read {
-                        self.toasts.add(ctx, &n.title);
+                        // The start page never tells a result
+                        let quiet = n.result && self.route == Route::Tournaments;
+                        self.toasts.add(
+                            ctx,
+                            if quiet {
+                                "There is news in one of your tournaments"
+                            } else {
+                                &n.title
+                            },
+                        );
                         match &mut self.page {
                             Some(Page::Tournaments(p)) => p.refresh(&self.api),
                             Some(Page::Tournament(p)) => p.refresh(&self.api),
@@ -450,6 +461,12 @@ impl eframe::App for App {
             self.plain = false;
             self.page = None;
         }
+        if let Some(until) = me.results_until.filter(|_| self.route.in_tournament()) {
+            let text = format!("Results are paused after {}.", until.format("%-d %B %Y"));
+            if info_bar(ui, "results", &text, "Change", true) {
+                go = Some(Route::Tournaments);
+            }
+        }
         let strip = self.background.show(ui, &self.api);
         self.details.at(self.route);
         let mut cx = Cx {
@@ -499,6 +516,10 @@ impl eframe::App for App {
                 tournament,
                 competition,
             } => Page::Scores(ScoresPage::new(&cx, tournament, competition)),
+            Route::Board {
+                tournament,
+                competition,
+            } => Page::Board(BoardPage::new(&cx, tournament, competition)),
         });
         egui::CentralPanel::default().show(ui, |ui| {
             egui::ScrollArea::vertical()
@@ -507,7 +528,9 @@ impl eframe::App for App {
                 .show(ui, |ui| {
                     // Only the three columns of a tournament need a wide page.
                     let max = match route {
-                        Route::Tournament(_) | Route::Draft(_) | Route::Practice(_) => 1200.0,
+                        Route::Tournament(_) | Route::Draft(_) | Route::Practice(_) | Route::Board { .. } => {
+                            1200.0
+                        }
                         Route::Admin | Route::AdminTournament(_) => 900.0,
                         _ => 700.0,
                     };
@@ -537,6 +560,7 @@ impl eframe::App for App {
                                     Page::Draft(p) => p.show(ui, &mut cx),
                                     Page::Points(p) => p.show(ui, &mut cx),
                                     Page::Scores(p) => p.show(ui, &mut cx),
+                                    Page::Board(p) => p.show(ui, &mut cx),
                                     Page::Rules(p) => p.show(ui, &mut cx),
                                     Page::Season(p) => p.show(ui, &mut cx),
                                     Page::Bids(p) => p.show(ui, &mut cx),
@@ -574,6 +598,23 @@ impl eframe::App for App {
             Some(Ask::ViewAsParticipant) => {
                 self.plain = true;
                 self.page = None;
+                ui.ctx().request_repaint();
+            }
+            Some(Ask::ResultsUntil(results_until)) => {
+                self.session = Session::LoggedIn(Rc::new(Me {
+                    results_until,
+                    ..(*me).clone()
+                }));
+                // It holds results
+                self.details = Details::default();
+                self.inbox_fetched = f64::MIN;
+                ui.ctx().request_repaint();
+            }
+            Some(Ask::ResultsFromStart(results_from_start)) => {
+                self.session = Session::LoggedIn(Rc::new(Me {
+                    results_from_start,
+                    ..(*me).clone()
+                }));
                 ui.ctx().request_repaint();
             }
             Some(Ask::ReloadInbox) => {

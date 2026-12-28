@@ -313,7 +313,11 @@ async fn send_new(db: &DatabaseConnection, client: &Client) -> Result<()> {
     }
     let key = key(db).await?;
     let since = Utc::now() - Duration::minutes(FRESH_MINUTES);
-    for n in waiting.iter().filter(|n| n.created_at > since && !n.read) {
+    let hidden = crate::pause::hidden_from(db, waiting.iter().map(|n| n.user_id).collect()).await?;
+    let waiting = waiting
+        .into_iter()
+        .map(|n| crate::notify::without_result(n, &hidden));
+    for n in waiting.filter(|n| n.created_at > since && !n.read) {
         let page = page_of(&n.key, n.user_id);
         // There is a limit of about 4000 bytes
         let body: String = n.body.chars().take(500).collect();

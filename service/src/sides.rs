@@ -237,6 +237,7 @@ pub async fn show(db: &impl ConnectionTrait, id: i32, user: i32) -> Result<Sides
     let entries = entries(db, id).await?;
     let scores = side_score::Entity::find()
         .filter(side_score::Column::FantasyTournamentId.eq(id))
+        .filter(crate::pause::shown(side_score::Column::CompetitionId))
         .all(db)
         .await
         .map_err(db_error)?;
@@ -553,6 +554,7 @@ pub(crate) async fn save(db: &impl ConnectionTrait, info: &CompetitionInfo, id: 
     }
     side_score::Entity::delete_many()
         .filter(side_score::Column::FantasyTournamentId.eq(id))
+        .filter(crate::pause::shown(side_score::Column::CompetitionId))
         .filter(side_score::Column::CompetitionId.eq(competition))
         .exec(db)
         .await
@@ -573,6 +575,7 @@ pub(crate) async fn in_standings(db: &impl ConnectionTrait, id: i32) -> Result<V
     }
     side_score::Entity::find()
         .filter(side_score::Column::FantasyTournamentId.eq(id))
+        .filter(crate::pause::shown(side_score::Column::CompetitionId))
         .filter(side_score::Column::Game.eq(Game::Tips.name()))
         .all(db)
         .await

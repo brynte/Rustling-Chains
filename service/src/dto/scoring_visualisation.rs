@@ -101,6 +101,7 @@ impl CompetitionScores {
                     .and(CompScore::Column::CompetitionId.eq(competition_id))
                     .and(CompScore::Column::FantasyTournamentId.eq(tournament_id)),
             )
+            .filter(crate::pause::shown(CompScore::Column::CompetitionId))
             .all(db)
             .await
             .map_err(|e| {

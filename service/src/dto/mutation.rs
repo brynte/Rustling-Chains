@@ -360,6 +360,8 @@ impl CompetitionInfo {
 
         self.make_sure_all_players_exist_in_db(db).await?;
         crate::holes::save(db, self.competition_id as i32, self.hole_counts()).await?;
+        let cards = self.rounds.iter().flat_map(|r| &r.cards);
+        crate::board::save(db, self.competition_id as i32, cards).await?;
 
         let player_round_scores = self
             .rounds

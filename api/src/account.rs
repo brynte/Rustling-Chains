@@ -21,6 +21,10 @@ pub struct Me {
     email: Option<String>,
     /// None for the usual look
     theme: Option<String>,
+    /// The last day whose results are shown; none for all
+    results_until: Option<service::sea_orm::prelude::Date>,
+    /// Whether results open before the first hole and not live
+    results_from_start: bool,
 }
 
 #[openapi(tag = "User")]
@@ -33,6 +37,8 @@ pub(crate) async fn get_me(user: UserAuthentication) -> Result<Json<Me>, Generic
         admin: user.admin,
         email: user.email.clone(),
         theme: user.theme.clone(),
+        results_until: user.results_until,
+        results_from_start: user.results_from_start,
     }))
 }
 

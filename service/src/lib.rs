@@ -1,6 +1,7 @@
 pub mod account;
 pub mod admin;
 pub mod bids;
+pub mod board;
 pub mod brain;
 pub mod broadcast;
 pub mod calendar;
@@ -33,6 +34,7 @@ pub mod mutation;
 pub mod notify;
 pub mod parts;
 pub mod password;
+pub mod pause;
 pub mod placeholder;
 pub mod player_places;
 pub mod pool;

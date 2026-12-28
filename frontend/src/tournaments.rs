@@ -2,6 +2,7 @@
 
 use crate::api::{Api, Load, Submit};
 use crate::create_dialog::{CreateDialog, Outcome};
+use crate::results::ResultsPanel;
 use crate::route::Route;
 use crate::status;
 use crate::theme;
@@ -12,6 +13,7 @@ use egui::{RichText, Ui};
 pub struct TournamentsPage {
     list: Load<Vec<Tournament>>,
     status: Load<Vec<TournamentStatus>>,
+    results: ResultsPanel,
     show_declined: bool,
     create: Option<CreateDialog>,
     answer: Submit,
@@ -30,6 +32,7 @@ impl TournamentsPage {
         Self {
             list: Load::new(cx.api.get(LIST)),
             status: Load::new(cx.api.get(STATUS)),
+            results: ResultsPanel::new(cx),
             show_declined: false,
             create: None,
             answer: Submit::default(),
@@ -53,6 +56,7 @@ impl TournamentsPage {
         if widgets::row(ui, "Bulletin board", about, new).clicked() {
             *cx.go = Some(Route::Forum);
         }
+        self.results.show(ui, cx);
         ui.horizontal_wrapped(|ui| {
             ui.heading("Tournaments");
             if ui.add(widgets::primary_button("New tournament")).clicked() {

@@ -45,6 +45,7 @@ pub mod ranking;
 pub mod registration;
 pub mod registration_read;
 pub mod round;
+pub mod round_card;
 pub mod saved_calendar;
 pub mod score_change;
 pub mod sea_orm_active_enums;

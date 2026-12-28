@@ -60,6 +60,9 @@ fn ranks(totals: &HashMap<i32, i32>) -> HashMap<i32, usize> {
 }
 
 pub async fn show(db: &impl ConnectionTrait, tournament_id: i32, competition_id: i32) -> Result<Report> {
+    if crate::pause::is_hidden(competition_id) {
+        return Err(GenericError::Conflict("You have paused the results of that week"));
+    }
     let missing = GenericError::Conflict("There is no report for that competition");
     let links = competition_in_fantasy_tournament::Entity::find()
         .filter(competition_in_fantasy_tournament::Column::FantasyTournamentId.eq(tournament_id))

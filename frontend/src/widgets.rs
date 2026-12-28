@@ -18,6 +18,9 @@ pub enum Ask {
     ReloadInbox,
     /// Shows the tournament as other participants see it.
     ViewAsParticipant,
+    /// The last day whose results are shown has been saved.
+    ResultsUntil(Option<chrono::NaiveDate>),
+    ResultsFromStart(bool),
 }
 
 /// What a page needs from the app while it is drawn.

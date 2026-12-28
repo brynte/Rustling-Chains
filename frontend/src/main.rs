@@ -11,6 +11,7 @@ mod app;
 mod background;
 mod bidding;
 mod bids_page;
+mod board_page;
 /// The server's own, for practice drafts.
 #[allow(dead_code)]
 #[path = "../../service/src/brain.rs"]
@@ -54,6 +55,7 @@ mod formats;
 mod formats_page;
 mod forum;
 mod forum_post;
+mod holes;
 mod invite_dialog;
 mod keepers;
 mod league;
@@ -74,6 +76,7 @@ mod portrait;
 mod practice;
 mod push;
 mod report_page;
+mod results;
 mod roster_fields;
 mod rosters;
 mod route;

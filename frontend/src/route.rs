@@ -17,6 +17,11 @@ pub enum Route {
         tournament: i32,
         competition: i32,
     },
+    /// The results hole by hole.
+    Board {
+        tournament: i32,
+        competition: i32,
+    },
     /// Captains, jokers, bids and trades.
     Rules(i32),
     Season(i32),
@@ -103,6 +108,12 @@ impl Route {
                     competition,
                 })
             }
+            ["tournament", t, "competition", c, "holes"] => {
+                id(t).zip(id(c)).map(|(tournament, competition)| Self::Board {
+                    tournament,
+                    competition,
+                })
+            }
             ["board"] => Some(Self::Forum),
             ["board", p] => id(p).map(Self::ForumPost),
             ["account"] => Some(Self::Account),
@@ -144,6 +155,12 @@ impl Route {
             } => {
                 format!("#/tournament/{tournament}/competition/{competition}")
             }
+            Self::Board {
+                tournament,
+                competition,
+            } => {
+                format!("#/tournament/{tournament}/competition/{competition}/holes")
+            }
             Self::Forum => "#/board".into(),
             Self::ForumPost(p) => format!("#/board/{p}"),
             Self::Account => "#/account".into(),
@@ -177,6 +194,13 @@ impl Route {
             Self::ForumPost(_) => Some(Self::Forum),
             Self::AdminTournament(_) => Some(Self::Admin),
             Self::Practice(tournament) => Some(Self::Draft(tournament)),
+            Self::Board {
+                tournament,
+                competition,
+            } => Some(Self::Scores {
+                tournament,
+                competition,
+            }),
             Self::Draft(tournament)
             | Self::Points(tournament)
             | Self::Rules(tournament)
@@ -220,6 +244,10 @@ mod tests {
                 user: 9,
             },
             Route::Scores {
+                tournament: 3,
+                competition: 78195,
+            },
+            Route::Board {
                 tournament: 3,
                 competition: 78195,
             },

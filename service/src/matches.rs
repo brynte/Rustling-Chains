@@ -4,6 +4,7 @@
 use crate::admin::db_error;
 use crate::deals::{named, user_names, Named};
 use crate::error::GenericError;
+use crate::pause;
 use crate::rules;
 use crate::status::members;
 use entity::sea_orm_active_enums::CompetitionStatus;
@@ -198,10 +199,11 @@ pub async fn show(db: &impl ConnectionTrait, id: i32) -> Result<Matches> {
             next_shown = true;
             of_this = pairs(&now, rounds.len());
         }
-        let over = c.status == CompetitionStatus::Finished;
+        let hidden = pause::is_hidden(c.id);
+        let over = c.status == CompetitionStatus::Finished && !hidden;
         let score = |u: i32| scores.get(&(c.id, u)).copied().unwrap_or(0);
         let everyone: Vec<i32> = of_this.iter().map(|(u, _)| score(*u)).collect();
-        let median = median(&everyone).filter(|_| rules.median && started);
+        let median = median(&everyone).filter(|_| rules.median && started && !hidden);
         if over {
             for (user, opponent) in &of_this {
                 let row = table.entry(*user).or_insert_with(|| empty(*user));
@@ -217,7 +219,7 @@ pub async fn show(db: &impl ConnectionTrait, id: i32) -> Result<Matches> {
         }
         let side = |user: i32| Side {
             user: named(&names, user),
-            score: started.then(|| score(user)),
+            score: (started && !hidden).then(|| score(user)),
         };
         rounds.push(Round {
             competition_id: c.id,

@@ -5,6 +5,7 @@ use crate::admin::{begin, checked_name, commit, db_error};
 use crate::dto::User;
 use crate::error::GenericError;
 use crate::get_competitions_in_fantasy_tournament;
+use crate::pause;
 use chrono::{NaiveDate, Utc};
 use entity::sea_orm_active_enums::CompetitionStatus;
 use entity::user_competition_score_in_fantasy_tournament as user_score;
@@ -159,6 +160,7 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Seaso
     competitions.sort_by_key(|c| c.start_date);
     let scores = user_score::Entity::find()
         .filter(user_score::Column::FantasyTournamentId.eq(tournament_id))
+        .filter(pause::shown(user_score::Column::CompetitionId))
         .all(db)
         .await
         .map_err(db_error)?;
@@ -172,7 +174,7 @@ pub async fn show(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Seaso
             Played {
                 name: c.name.trim().to_owned(),
                 start: c.start_date,
-                over: c.status == CompetitionStatus::Finished,
+                over: c.status == CompetitionStatus::Finished && !pause::is_hidden(c.id),
                 scores: by_user,
             }
         })
@@ -430,6 +432,7 @@ pub async fn history(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Hi
     let competitions: HashMap<i32, competition::Model> = competition::Entity::find()
         .filter(competition::Column::Id.is_in(links.iter().map(|l| l.competition_id)))
         .filter(competition::Column::Status.eq(CompetitionStatus::Finished))
+        .filter(pause::shown(competition::Column::Id))
         .all(db)
         .await
         .map_err(db_error)?
@@ -444,6 +447,13 @@ pub async fn history(db: &impl ConnectionTrait, tournament_id: i32) -> Result<Hi
         .await
         .map_err(db_error)?
     {
+        // Its standings tell how it all ended
+        if links
+            .iter()
+            .any(|l| l.season_id == Some(s.id) && pause::is_hidden(l.competition_id))
+        {
+            continue;
+        }
         let mut played: Vec<&competition::Model> = links
             .iter()
             .filter(|l| l.season_id == Some(s.id))
